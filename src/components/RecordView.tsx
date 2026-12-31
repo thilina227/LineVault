@@ -563,7 +563,7 @@ export function RecordView({ settings, onSaveRecording, onOpenSettings }: Record
                 Import an existing call recording
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Bring in MP3, M4A, WAV, OGG, or WebM files to tag, add notes, apply retention rules, or upload to Google Drive.
+                Bring in MP3, M4A, WAV, OGG, or WebM files to tag, add notes, apply retention rules, or share to WhatsApp and Google Drive.
               </p>
             </div>
             <input

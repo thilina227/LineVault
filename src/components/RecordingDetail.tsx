@@ -2,9 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookmarkPlus,
-  CloudUpload,
   Download,
-  ExternalLink,
   MessageCircle,
   Pause,
   Play,
@@ -19,7 +17,6 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import { CallRecording, RetentionDays, TagDefinition } from '../types';
 import {
   buildRecordingFilename,
@@ -29,21 +26,15 @@ import {
   getRetentionInfo,
 } from '../lib/audioUtils';
 import { getAudioBlob } from '../lib/db';
-import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface RecordingDetailProps {
   recording: CallRecording;
   tags: TagDefinition[];
   retentionDays: RetentionDays;
-  driveUser: User | null;
-  driveBusy: boolean;
   onBack?: () => void;
   onUpdate: (updated: CallRecording) => void;
   onDelete: (recording: CallRecording) => void;
   onQuickCreateTag: (name: string) => TagDefinition;
-  onDriveSignIn: () => Promise<void>;
-  onUploadToDrive: (recording: CallRecording) => Promise<void>;
-  onRequestDeleteDriveFile: (recording: CallRecording) => void;
   onToast: (message: string) => void;
 }
 
@@ -53,15 +44,10 @@ export function RecordingDetail({
   recording,
   tags,
   retentionDays,
-  driveUser,
-  driveBusy,
   onBack,
   onUpdate,
   onDelete,
   onQuickCreateTag,
-  onDriveSignIn,
-  onUploadToDrive,
-  onRequestDeleteDriveFile,
   onToast,
 }: RecordingDetailProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -283,7 +269,6 @@ export function RecordingDetail({
       `Call recording: ${recording.contactName} (${formatDuration(duration)})`,
       recording.phoneNumber ? `Number: ${recording.phoneNumber}` : null,
       `Date: ${formatCallDate(recording.createdAt)}`,
-      recording.driveFile ? `Google Drive: ${recording.driveFile.webViewLink}` : null,
       recording.notes ? `\nNotes:\n${recording.notes}` : null,
     ]
       .filter(Boolean)
@@ -559,10 +544,10 @@ export function RecordingDetail({
           </div>
         </section>
 
-        {/* Share & Google Drive Upload */}
+        {/* Share & Export */}
         <section className="space-y-3">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Share &amp; Backup
+            Share &amp; Export
           </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -582,7 +567,7 @@ export function RecordingDetail({
               className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
             >
               <MessageCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              WhatsApp
+              WhatsApp notes
             </a>
             <button
               type="button"
@@ -594,66 +579,9 @@ export function RecordingDetail({
               Download
             </button>
           </div>
-
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 p-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Google Drive backup
-                </div>
-                {recording.driveFile ? (
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
-                    Uploaded {formatCallDate(recording.driveFile.uploadedAt)} · {recording.driveFile.fileName}
-                  </p>
-                ) : (
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    Saves audio and call notes to your LineVault Recordings folder in Google Drive.
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {!driveUser ? (
-                  <GoogleSignInButton
-                    onClick={() => void onDriveSignIn()}
-                    disabled={driveBusy}
-                    label="Connect Drive"
-                  />
-                ) : recording.driveFile ? (
-                  <>
-                    <a
-                      href={recording.driveFile.webViewLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      Open
-                    </a>
-                    <button
-                      type="button"
-                      disabled={driveBusy}
-                      onClick={() => onRequestDeleteDriveFile(recording)}
-                      aria-label="Remove backup from Google Drive"
-                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={driveBusy || !audioBlob}
-                    onClick={() => void onUploadToDrive(recording)}
-                    className="min-h-[40px] inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap"
-                  >
-                    <CloudUpload className="h-4 w-4" />
-                    {driveBusy ? 'Uploading…' : 'Upload to Drive'}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Stored locally on this device. On Android, tap Share audio to send the recording straight to WhatsApp, Google Drive, or any other app.
+          </p>
         </section>
 
         {/* Tags */}
@@ -728,7 +656,7 @@ export function RecordingDetail({
             >
               Notes
             </label>
-            <span className="text-[11px] text-slate-400">Saved automatically</span>
+            <span className="text-[11px] text-slate-400">Saved locally</span>
           </div>
           <textarea
             id="call-notes-textarea"

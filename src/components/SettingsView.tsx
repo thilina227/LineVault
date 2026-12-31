@@ -1,39 +1,19 @@
-import { useEffect, useState } from 'react';
-import {
-  ExternalLink,
-  LogOut,
-  Moon,
-  Plus,
-  RefreshCw,
-  Sun,
-  Trash2,
-  X,
-} from 'lucide-react';
-import { User } from 'firebase/auth';
+import { useState } from 'react';
+import { Moon, Plus, Sun, X } from 'lucide-react';
 import {
   AppSettings,
-  AutoRecordScope,
   AudioQuality,
+  AutoRecordScope,
   CallRecording,
-  DriveBackupItem,
   RETENTION_OPTIONS,
   RetentionDays,
 } from '../types';
-import { formatFileSize, getRetentionInfo } from '../lib/audioUtils';
-import { GoogleSignInButton } from './GoogleSignInButton';
+import { getRetentionInfo } from '../lib/audioUtils';
 
 interface SettingsViewProps {
   settings: AppSettings;
   recordings: CallRecording[];
-  driveUser: User | null;
-  driveFiles: DriveBackupItem[];
-  driveLoading: boolean;
-  driveError: string | null;
   onUpdateSettings: (next: AppSettings) => void;
-  onDriveSignIn: () => Promise<void>;
-  onDriveSignOut: () => Promise<void>;
-  onRefreshDriveFiles: () => Promise<void>;
-  onRequestDeleteDriveItem: (item: DriveBackupItem) => void;
   onRequestCleanExpired: () => void;
 }
 
@@ -54,24 +34,10 @@ const QUALITY_OPTIONS: { value: AudioQuality; label: string; meta: string }[] = 
 export function SettingsView({
   settings,
   recordings,
-  driveUser,
-  driveFiles,
-  driveLoading,
-  driveError,
   onUpdateSettings,
-  onDriveSignIn,
-  onDriveSignOut,
-  onRefreshDriveFiles,
-  onRequestDeleteDriveItem,
   onRequestCleanExpired,
 }: SettingsViewProps) {
   const [newContact, setNewContact] = useState('');
-
-  useEffect(() => {
-    if (driveUser && driveFiles.length === 0 && !driveLoading && !driveError) {
-      void onRefreshDriveFiles();
-    }
-  }, [driveUser]);
 
   const keptCount = recordings.filter((r) => r.keepForever).length;
   const expiredCount = recordings.filter((r) => getRetentionInfo(r, settings.retentionDays).isExpired).length;
@@ -100,7 +66,7 @@ export function SettingsView({
           Settings
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Configure automatic call recording, retention duration, and Google Drive backups.
+          Everything is stored privately on this device with no cloud account or API keys required.
         </p>
       </div>
 
@@ -326,140 +292,6 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Google Drive Backup */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141921] p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Google Drive
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {driveUser
-                ? `Connected as ${driveUser.email || driveUser.displayName || 'Google account'}`
-                : 'Connect Google Drive to upload recordings into a LineVault Recordings folder.'}
-            </p>
-          </div>
-          {!driveUser ? (
-            <GoogleSignInButton onClick={() => void onDriveSignIn()} disabled={driveLoading} />
-          ) : (
-            <button
-              type="button"
-              onClick={() => void onDriveSignOut()}
-              className="min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
-            >
-              <LogOut className="h-4 w-4" />
-              Sign out
-            </button>
-          )}
-        </div>
-
-        {driveUser && (
-          <>
-            <div className="flex items-start justify-between gap-4 border-t border-slate-100 dark:border-slate-800 pt-4">
-              <div>
-                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Auto-upload new recordings
-                </div>
-                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Uploads each newly saved call recording while signed in.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.autoUploadDrive}
-                onClick={() =>
-                  onUpdateSettings({ ...settings, autoUploadDrive: !settings.autoUploadDrive })
-                }
-                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                  settings.autoUploadDrive ? 'bg-teal-700' : 'bg-slate-300 dark:bg-slate-700'
-                }`}
-              >
-                <span
-                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                    settings.autoUploadDrive ? 'translate-x-6' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
-
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Uploaded files in Drive
-                </span>
-                <button
-                  type="button"
-                  disabled={driveLoading}
-                  onClick={() => void onRefreshDriveFiles()}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${driveLoading ? 'animate-spin' : ''}`} />
-                  Refresh
-                </button>
-              </div>
-
-              {driveError && (
-                <p className="text-xs text-red-600 dark:text-red-400">{driveError}</p>
-              )}
-
-              {driveLoading ? (
-                <div className="space-y-2">
-                  <div className="h-10 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
-                  <div className="h-10 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
-                </div>
-              ) : driveFiles.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  No recordings uploaded to Google Drive yet.
-                </p>
-              ) : (
-                <ul className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-                  {driveFiles.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50/40 dark:bg-slate-900/40"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {item.name}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                          {item.size ? formatFileSize(Number(item.size)) : 'Audio file'}
-                          {item.createdTime
-                            ? ` · ${new Date(item.createdTime).toLocaleDateString()}`
-                            : ''}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {item.webViewLink && (
-                          <a
-                            href={item.webViewLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={`Open ${item.name} in Drive`}
-                            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-                          >
-                            <ExternalLink className="h-4 w-4" />
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onRequestDeleteDriveItem(item)}
-                          aria-label={`Delete ${item.name} from Drive`}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </>
-        )}
-      </section>
-
       {/* Appearance & safety */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141921] divide-y divide-slate-100 dark:divide-slate-800">
         <div className="flex items-center justify-between gap-4 p-5">
@@ -487,7 +319,7 @@ export function SettingsView({
               Confirm before deleting recordings
             </div>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Ask before permanently removing local recordings. Drive deletions always confirm.
+              Ask before permanently removing local recordings from this device.
             </p>
           </div>
           <button
@@ -519,7 +351,7 @@ export function SettingsView({
           Using LineVault on Android
         </h2>
         <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-          Open this app in Chrome on Android and tap the menu icon then Add to Home screen for an app-like experience. Because Android 10 and newer block standard apps and web browsers from tapping directly into cellular carrier call audio streams, live browser recording uses microphone audio (and dual-channel tab/system audio on supported desktop browsers). You can also import recordings saved by your phone dialer to tag, annotate, retain, share to WhatsApp, and back up to Google Drive.
+          Open this app in Chrome on Android and tap Add to Home screen, or install the APK from GitHub Releases. Because Android 10 and newer block standard apps from tapping directly into cellular carrier call audio streams, live capture uses microphone audio (plus shared call/tab audio on supported desktop browsers). You can also import recordings saved by your phone dialer and use Share audio to send files straight to WhatsApp or Google Drive.
         </p>
       </section>
     </div>

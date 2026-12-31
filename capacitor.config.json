@@ -1,0 +1,12 @@
+{
+  "appId": "com.linevault.app",
+  "appName": "LineVault",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#F4F6F9"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

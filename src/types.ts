@@ -23,14 +23,6 @@ export interface TimestampNote {
   createdAt: number;
 }
 
-export interface DriveFileRef {
-  fileId: string;
-  fileName: string;
-  webViewLink: string;
-  uploadedAt: number;
-  sizeBytes?: number;
-}
-
 export interface CallRecording {
   id: string;
   contactName: string;
@@ -49,7 +41,6 @@ export interface CallRecording {
   keepForever: boolean;
   autoRecorded: boolean;
   captureSource: 'mic' | 'dual' | 'import';
-  driveFile?: DriveFileRef;
 }
 
 export interface AppSettings {
@@ -59,18 +50,8 @@ export interface AppSettings {
   retentionDays: RetentionDays;
   dualChannelEnabled: boolean;
   audioQuality: AudioQuality;
-  autoUploadDrive: boolean;
   darkMode: boolean;
   confirmBeforeDelete: boolean;
-}
-
-export interface DriveBackupItem {
-  id: string;
-  name: string;
-  size?: string;
-  createdTime?: string;
-  webViewLink?: string;
-  mimeType?: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -80,7 +61,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   retentionDays: 30,
   dualChannelEnabled: true,
   audioQuality: 'high',
-  autoUploadDrive: false,
   darkMode: false,
   confirmBeforeDelete: true,
 };

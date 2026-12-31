@@ -1,0 +1,173 @@
+name: Android APK Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional release version tag (e.g. v1.0.0). Leave empty to build artifacts only.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Type-check web app
+        run: npm run lint
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Determine version & release metadata
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+            SHOULD_RELEASE="true"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            TAG="${{ github.event.inputs.version }}"
+            SHOULD_RELEASE="true"
+          else
+            TAG="0.0.0-build.${{ github.run_number }}"
+            SHOULD_RELEASE="false"
+          fi
+          CLEAN_VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Check signing secrets
+        id: signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/linevault-release.keystore"
+            echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
+            echo "Signing enabled: building signed release APK."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets not configured: building debug APK."
+          fi
+
+      - name: Add and sync Capacitor Android project
+        run: |
+          npm install --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure Android permissions, version, and signing
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+        run: node scripts/configure-android.mjs
+
+      - name: Build APK with Gradle
+        id: gradle
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [[ "${{ steps.signing.outputs.enabled }}" == "true" ]]; then
+            ./gradlew assembleRelease --no-daemon
+            SRC_APK="app/build/outputs/apk/release/app-release.apk"
+            OUT_NAME="LineVault-${{ steps.meta.outputs.version }}.apk"
+          else
+            ./gradlew assembleDebug --no-daemon
+            SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
+            OUT_NAME="LineVault-${{ steps.meta.outputs.version }}-debug.apk"
+          fi
+          cp "$SRC_APK" "$RUNNER_TEMP/$OUT_NAME"
+          echo "apk_path=$RUNNER_TEMP/$OUT_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$OUT_NAME" >> "$GITHUB_OUTPUT"
+          sha256sum "$RUNNER_TEMP/$OUT_NAME" | tee "$RUNNER_TEMP/${OUT_NAME}.sha256"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linevault-android-apk
+          path: |
+            ${{ steps.gradle.outputs.apk_path }}
+            ${{ steps.gradle.outputs.apk_path }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload web dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linevault-web-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean up temporary keystore
+        if: always() && steps.signing.outputs.enabled == 'true'
+        run: rm -f "${{ steps.signing.outputs.keystore_path }}"
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: LineVault ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            ${{ steps.gradle.outputs.apk_path }}
+            ${{ steps.gradle.outputs.apk_path }}.sha256

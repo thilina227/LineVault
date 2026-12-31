@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  CloudCheck,
   Mic,
   Moon,
   PhoneCall,
@@ -16,13 +15,11 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import {
   AppSettings,
   CallFilter,
   CallRecording,
   DEFAULT_SETTINGS,
-  DriveBackupItem,
   NavTab,
   TagDefinition,
 } from './types';
@@ -32,7 +29,6 @@ import {
   deleteTag,
   getAllRecordings,
   getAllTags,
-  getAudioBlob,
   getSettings,
   saveRecording,
   saveSettings,
@@ -44,15 +40,6 @@ import {
   formatDuration,
   getRetentionInfo,
 } from './lib/audioUtils';
-import {
-  deleteDriveFile,
-  getCachedDriveToken,
-  initDriveAuth,
-  listLineVaultDriveFiles,
-  signInWithGoogleDrive,
-  signOutGoogleDrive,
-  uploadRecordingToDrive,
-} from './lib/googleDrive';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { RecordView } from './components/RecordView';
 import { RecordingDetail } from './components/RecordingDetail';
@@ -83,12 +70,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [callFilter, setCallFilter] = useState<CallFilter>('all');
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
-
-  const [driveUser, setDriveUser] = useState<User | null>(null);
-  const [driveFiles, setDriveFiles] = useState<DriveBackupItem[]>([]);
-  const [driveBusy, setDriveBusy] = useState(false);
-  const [driveLoading, setDriveLoading] = useState(false);
-  const [driveError, setDriveError] = useState<string | null>(null);
 
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
@@ -143,100 +124,9 @@ export default function App() {
     }
   }, [settings.darkMode]);
 
-  // Listen to Firebase Auth state for Google Drive (in-memory token only)
-  useEffect(() => {
-    const unsubscribe = initDriveAuth(
-      (user) => {
-        setDriveUser(user);
-      },
-      () => {
-        setDriveUser(null);
-        setDriveFiles([]);
-      }
-    );
-    return unsubscribe;
-  }, []);
-
   const handleUpdateSettings = (next: AppSettings) => {
     setSettings(next);
     void saveSettings(next);
-  };
-
-  const handleDriveSignIn = async () => {
-    setDriveError(null);
-    setDriveBusy(true);
-    try {
-      const { user } = await signInWithGoogleDrive();
-      setDriveUser(user);
-      showToast('Connected to Google Drive.');
-      await handleRefreshDriveFiles();
-    } catch (err) {
-      const message =
-        err instanceof Error && err.message.includes('popup')
-          ? 'Sign-in pop-up was blocked or closed. Please allow pop-ups and try again.'
-          : 'Google Drive sign-in was cancelled or failed.';
-      setDriveError(message);
-      showToast(message);
-    } finally {
-      setDriveBusy(false);
-    }
-  };
-
-  const handleDriveSignOut = async () => {
-    await signOutGoogleDrive();
-    setDriveUser(null);
-    setDriveFiles([]);
-    showToast('Disconnected from Google Drive.');
-  };
-
-  const handleRefreshDriveFiles = async () => {
-    const token = getCachedDriveToken();
-    if (!token) return;
-    setDriveLoading(true);
-    setDriveError(null);
-    try {
-      const files = await listLineVaultDriveFiles(token);
-      setDriveFiles(files);
-    } catch (err) {
-      if (err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED') {
-        setDriveUser(null);
-        setDriveFiles([]);
-        setDriveError('Your Google Drive session expired. Please sign in again.');
-      } else {
-        setDriveError('Could not load files from Google Drive.');
-      }
-    } finally {
-      setDriveLoading(false);
-    }
-  };
-
-  const handleUploadRecordingToDrive = async (recording: CallRecording) => {
-    const token = getCachedDriveToken();
-    if (!token) {
-      showToast('Sign in with Google Drive first to upload recordings.');
-      return;
-    }
-    setDriveBusy(true);
-    try {
-      const blob = await getAudioBlob(recording.id);
-      if (!blob) throw new Error('Audio file not found locally.');
-      const driveRef = await uploadRecordingToDrive(token, recording, blob);
-      const updated = { ...recording, driveFile: driveRef };
-      await saveRecording(updated);
-      setRecordings((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      showToast('Uploaded to Google Drive.');
-      void handleRefreshDriveFiles();
-    } catch (err) {
-      if (err instanceof Error && err.message === 'DRIVE_AUTH_EXPIRED') {
-        setDriveUser(null);
-        setDriveFiles([]);
-        showToast('Google Drive session expired. Please sign in again.');
-      } else {
-        showToast(err instanceof Error ? err.message : 'Google Drive upload failed.');
-      }
-    } finally {
-      setDriveBusy(false);
-    }
   };
 
   const handleSaveRecording = async (recording: CallRecording, blob: Blob) => {
@@ -245,11 +135,7 @@ export default function App() {
     setSelectedId(recording.id);
     setActiveTab('calls');
     setMobileDetailOpen(true);
-    showToast('Call recording saved.');
-
-    if (settings.autoUploadDrive && getCachedDriveToken()) {
-      void handleUploadRecordingToDrive(recording);
-    }
+    showToast('Call recording saved locally.');
   };
 
   const handleUpdateRecording = (updated: CallRecording) => {
@@ -278,66 +164,11 @@ export default function App() {
     setPendingConfirm({
       title: 'Delete this recording?',
       description:
-        'This permanently removes the audio file, tags, and notes from this device. Any copy already uploaded to Google Drive stays untouched.',
+        'This permanently removes the audio file, tags, and notes from this device.',
       items: [`${recording.contactName} · ${formatCallDate(recording.createdAt)}`],
       confirmLabel: 'Delete recording',
       tone: 'danger',
       action: () => executeDeleteRecording(recording),
-    });
-  };
-
-  const handleRequestDeleteDriveFileFromRecording = (recording: CallRecording) => {
-    const file = recording.driveFile;
-    if (!file) return;
-    setPendingConfirm({
-      title: 'Remove backup from Google Drive?',
-      description:
-        'This deletes the uploaded copy in your Google Drive folder. Your local copy on this device will remain saved.',
-      items: [file.fileName],
-      confirmLabel: 'Delete from Drive',
-      tone: 'danger',
-      action: async () => {
-        const token = getCachedDriveToken();
-        if (!token) {
-          setDriveUser(null);
-          showToast('Please sign in with Google Drive again.');
-          return;
-        }
-        await deleteDriveFile(token, file.fileId);
-        const updated: CallRecording = { ...recording, driveFile: undefined };
-        await saveRecording(updated);
-        setRecordings((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-        setDriveFiles((prev) => prev.filter((f) => f.id !== file.fileId));
-        showToast('Removed backup from Google Drive.');
-      },
-    });
-  };
-
-  const handleRequestDeleteDriveItem = (item: DriveBackupItem) => {
-    setPendingConfirm({
-      title: 'Delete file from Google Drive?',
-      description:
-        'This permanently deletes the file from your LineVault Recordings folder in Google Drive.',
-      items: [item.name],
-      confirmLabel: 'Delete from Drive',
-      tone: 'danger',
-      action: async () => {
-        const token = getCachedDriveToken();
-        if (!token) {
-          setDriveUser(null);
-          showToast('Please sign in with Google Drive again.');
-          return;
-        }
-        await deleteDriveFile(token, item.id);
-        setDriveFiles((prev) => prev.filter((f) => f.id !== item.id));
-        const affected = recordings.find((r) => r.driveFile?.fileId === item.id);
-        if (affected) {
-          const updated: CallRecording = { ...affected, driveFile: undefined };
-          await saveRecording(updated);
-          setRecordings((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-        }
-        showToast('Deleted file from Google Drive.');
-      },
     });
   };
 
@@ -553,6 +384,10 @@ export default function App() {
 
         <div className="p-4 border-t border-slate-100 dark:border-slate-800/80 space-y-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
           <div className="flex items-center justify-between">
+            <span>Storage</span>
+            <span className="font-semibold text-slate-700 dark:text-slate-200">On device</span>
+          </div>
+          <div className="flex items-center justify-between">
             <span>Retention</span>
             <span className="font-semibold text-slate-700 dark:text-slate-200">
               {settings.retentionDays === 0 ? 'Never delete' : `${settings.retentionDays} days`}
@@ -561,12 +396,6 @@ export default function App() {
           <div className="flex items-center justify-between">
             <span>Kept forever</span>
             <span className="font-semibold text-teal-700 dark:text-teal-400">{keptForeverCount}</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span>Google Drive</span>
-            <span className="font-semibold text-slate-700 dark:text-slate-200">
-              {driveUser ? 'Connected' : 'Not linked'}
-            </span>
           </div>
         </div>
       </aside>
@@ -723,7 +552,7 @@ export default function App() {
                     </h2>
                     <p className="mx-auto mt-1.5 max-w-xs text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                       {recordings.length === 0
-                        ? 'Start a live call recording or import an existing audio file. Saved calls stay for 30 days by default unless marked Keep forever.'
+                        ? 'Start a live call recording or import an existing audio file. Saved calls stay on this device for 30 days by default unless marked Keep forever.'
                         : 'Try clearing your search or switching filters.'}
                     </p>
                     {recordings.length === 0 && (
@@ -807,15 +636,6 @@ export default function App() {
                               >
                                 {retention.label}
                               </span>
-                              {rec.driveFile && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
-                                    <CloudCheck className="h-3 w-3" />
-                                    Drive
-                                  </span>
-                                </>
-                              )}
                             </div>
 
                             {(recTags.length > 0 || rec.notes.trim()) && (
@@ -871,14 +691,9 @@ export default function App() {
                   recording={selectedRecording}
                   tags={tags}
                   retentionDays={settings.retentionDays}
-                  driveUser={driveUser}
-                  driveBusy={driveBusy}
                   onUpdate={handleUpdateRecording}
                   onDelete={handleRequestDeleteRecording}
                   onQuickCreateTag={handleQuickCreateTag}
-                  onDriveSignIn={handleDriveSignIn}
-                  onUploadToDrive={handleUploadRecordingToDrive}
-                  onRequestDeleteDriveFile={handleRequestDeleteDriveFileFromRecording}
                   onToast={showToast}
                 />
               ) : (
@@ -890,7 +705,7 @@ export default function App() {
                     Select a recording to play back
                   </h2>
                   <p className="mt-1.5 max-w-sm text-sm text-slate-500 dark:text-slate-400">
-                    Scrub both voices, pin timestamped notes, assign tags, mark Keep forever exceptions, share to WhatsApp, or upload to Google Drive.
+                    Scrub both voices, pin timestamped notes, assign tags, mark Keep forever exceptions, and share audio to WhatsApp or Google Drive.
                   </p>
                 </div>
               )}
@@ -926,15 +741,7 @@ export default function App() {
           <SettingsView
             settings={settings}
             recordings={recordings}
-            driveUser={driveUser}
-            driveFiles={driveFiles}
-            driveLoading={driveLoading}
-            driveError={driveError}
             onUpdateSettings={handleUpdateSettings}
-            onDriveSignIn={handleDriveSignIn}
-            onDriveSignOut={handleDriveSignOut}
-            onRefreshDriveFiles={handleRefreshDriveFiles}
-            onRequestDeleteDriveItem={handleRequestDeleteDriveItem}
             onRequestCleanExpired={handleRequestCleanExpired}
           />
         )}
@@ -947,15 +754,10 @@ export default function App() {
             recording={selectedRecording}
             tags={tags}
             retentionDays={settings.retentionDays}
-            driveUser={driveUser}
-            driveBusy={driveBusy}
             onBack={() => setMobileDetailOpen(false)}
             onUpdate={handleUpdateRecording}
             onDelete={handleRequestDeleteRecording}
             onQuickCreateTag={handleQuickCreateTag}
-            onDriveSignIn={handleDriveSignIn}
-            onUploadToDrive={handleUploadRecordingToDrive}
-            onRequestDeleteDriveFile={handleRequestDeleteDriveFileFromRecording}
             onToast={showToast}
           />
         </div>
