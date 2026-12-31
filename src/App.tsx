@@ -124,6 +124,30 @@ export default function App() {
     }
   }, [settings.darkMode]);
 
+  // Support Android back button / edge swipe when mobile detail sheet is open
+  useEffect(() => {
+    const handlePopState = () => {
+      setMobileDetailOpen(false);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const openMobileDetail = (id: string) => {
+    setSelectedId(id);
+    if (!mobileDetailOpen) {
+      window.history.pushState({ linevaultDetail: true }, '');
+      setMobileDetailOpen(true);
+    }
+  };
+
+  const closeMobileDetail = () => {
+    setMobileDetailOpen(false);
+    if (window.history.state?.linevaultDetail) {
+      window.history.back();
+    }
+  };
+
   const handleUpdateSettings = (next: AppSettings) => {
     setSettings(next);
     void saveSettings(next);
@@ -132,9 +156,8 @@ export default function App() {
   const handleSaveRecording = async (recording: CallRecording, blob: Blob) => {
     await saveRecording(recording, blob);
     setRecordings((prev) => [recording, ...prev]);
-    setSelectedId(recording.id);
     setActiveTab('calls');
-    setMobileDetailOpen(true);
+    openMobileDetail(recording.id);
     showToast('Call recording saved locally.');
   };
 
@@ -400,8 +423,8 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Mobile Compact Top Header (52px) */}
-      <header className="lg:hidden sticky top-0 z-30 h-[52px] flex items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-[#11151C]/90 backdrop-blur-md px-4 shrink-0">
+      {/* Mobile Compact Top Header (safe-area aware) */}
+      <header className="lg:hidden sticky top-0 z-30 pt-safe flex items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800 bg-white/90 dark:bg-[#11151C]/90 backdrop-blur-md px-4 min-h-[56px] shrink-0">
         <span className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
           LineVault
         </span>
@@ -595,10 +618,7 @@ export default function App() {
                       >
                         <button
                           type="button"
-                          onClick={() => {
-                            setSelectedId(rec.id);
-                            setMobileDetailOpen(true);
-                          }}
+                          onClick={() => openMobileDetail(rec.id)}
                           className="flex min-h-[68px] flex-1 items-center gap-3.5 px-2 py-2.5 text-left min-w-0"
                         >
                           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
@@ -754,7 +774,7 @@ export default function App() {
             recording={selectedRecording}
             tags={tags}
             retentionDays={settings.retentionDays}
-            onBack={() => setMobileDetailOpen(false)}
+            onBack={closeMobileDetail}
             onUpdate={handleUpdateRecording}
             onDelete={handleRequestDeleteRecording}
             onQuickCreateTag={handleQuickCreateTag}

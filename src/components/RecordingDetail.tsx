@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookmarkPlus,
-  Download,
-  MessageCircle,
   Pause,
   Play,
   Plus,
@@ -19,13 +17,19 @@ import {
 } from 'lucide-react';
 import { CallRecording, RetentionDays, TagDefinition } from '../types';
 import {
-  buildRecordingFilename,
   formatCallDate,
   formatDuration,
   formatFileSize,
   getRetentionInfo,
 } from '../lib/audioUtils';
 import { getAudioBlob } from '../lib/db';
+import {
+  buildCallShareText,
+  copyTextToClipboard,
+  downloadAudioBlob,
+  shareAudioFile,
+} from '../lib/nativeShare';
+import { ShareSheet } from './ShareSheet';
 
 interface RecordingDetailProps {
   recording: CallRecording;
@@ -65,6 +69,7 @@ export function RecordingDetail({
   const [bookmarkText, setBookmarkText] = useState('');
   const [newTagName, setNewTagName] = useState('');
   const [showNewTag, setShowNewTag] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
 
   const retention = getRetentionInfo(recording, retentionDays);
@@ -77,6 +82,7 @@ export function RecordingDetail({
     setCurrentTime(0);
     setIsPlaying(false);
     setDuration(recording.durationSeconds || 0);
+    setShareOpen(false);
   }, [recording.id]);
 
   // Load real audio blob from IndexedDB
@@ -210,43 +216,23 @@ export function RecordingDetail({
     onUpdate({ ...recording, bookmarks: recording.bookmarks.filter((b) => b.id !== id) });
   };
 
-  const handleNativeShare = async () => {
+  const handleShareAudio = async () => {
     if (!audioBlob) {
       onToast('Audio file is still loading.');
       return;
     }
     setSharing(true);
     try {
-      const fileName = buildRecordingFilename(recording);
-      const file = new File([audioBlob], fileName, {
-        type: audioBlob.type || recording.mimeType || 'audio/webm',
-      });
-      const summaryText = [
-        `Call recording: ${recording.contactName}`,
-        recording.notes ? `Notes: ${recording.notes}` : null,
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: recording.contactName,
-          text: summaryText,
-        });
-      } else if (navigator.share) {
-        await navigator.share({
-          title: recording.contactName,
-          text: summaryText,
-        });
-      } else {
-        handleDownload();
-        onToast('System share sheet is unavailable on this browser. Audio file downloaded instead.');
+      const outcome = await shareAudioFile(recording, audioBlob, duration);
+      if (outcome === 'shared') {
+        setShareOpen(false);
+      } else if (outcome === 'unavailable') {
+        downloadAudioBlob(recording, audioBlob);
+        setShareOpen(false);
+        onToast('Saved audio file to device so you can attach it in any app.');
       }
-    } catch (err) {
-      if (err instanceof Error && err.name !== 'AbortError') {
-        onToast('Could not open share sheet. Try downloading the audio file.');
-      }
+    } catch {
+      onToast('Could not open sharing. Try Save audio file to device.');
     } finally {
       setSharing(false);
     }
@@ -254,26 +240,23 @@ export function RecordingDetail({
 
   const handleDownload = () => {
     if (!audioBlob) return;
-    const url = URL.createObjectURL(audioBlob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = buildRecordingFilename(recording);
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadAudioBlob(recording, audioBlob);
+    setShareOpen(false);
+    onToast('Audio file saved to device.');
   };
 
-  const whatsappText = encodeURIComponent(
-    [
-      `Call recording: ${recording.contactName} (${formatDuration(duration)})`,
-      recording.phoneNumber ? `Number: ${recording.phoneNumber}` : null,
-      `Date: ${formatCallDate(recording.createdAt)}`,
-      recording.notes ? `\nNotes:\n${recording.notes}` : null,
-    ]
-      .filter(Boolean)
-      .join('\n')
-  );
+  const handleCopySummary = async () => {
+    const ok = await copyTextToClipboard(buildCallShareText(recording, duration));
+    setShareOpen(false);
+    onToast(ok ? 'Call summary copied to clipboard.' : 'Could not copy to clipboard.');
+  };
+
+  const directionLabel =
+    recording.direction === 'incoming'
+      ? 'Incoming call'
+      : recording.direction === 'outgoing'
+        ? 'Outgoing call'
+        : 'Voice memo';
 
   const progressRatio = duration > 0 ? Math.min(1, currentTime / duration) : 0;
   const barCount = Math.max(recording.waveformYou.length, recording.waveformCaller.length, 1);
@@ -294,34 +277,30 @@ export function RecordingDetail({
         />
       )}
 
-      {/* Top bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 px-4 py-3 sm:px-6 shrink-0">
+      {/* Safe-area-aware accessible top bar */}
+      <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800 bg-white/95 dark:bg-[#141921]/95 backdrop-blur-md px-4 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3 sm:px-6 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          {onBack && (
+          {onBack ? (
             <button
               type="button"
               onClick={onBack}
-              aria-label="Back to recordings"
-              className="lg:hidden -ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-slate-100 dark:bg-slate-800 px-3.5 text-sm font-semibold text-slate-900 dark:text-slate-100 active:scale-[0.98] transition-transform whitespace-nowrap"
             >
               <ArrowLeft className="h-5 w-5" />
+              Back
             </button>
-          )}
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
-            {recording.direction === 'incoming'
-              ? 'Incoming call'
-              : recording.direction === 'outgoing'
-                ? 'Outgoing call'
-                : 'Voice memo'}
+          ) : null}
+          <span className="hidden lg:inline text-xs font-medium text-slate-500 dark:text-slate-400">
+            {directionLabel}
             {recording.autoRecorded ? ' · Auto-recorded' : ''}
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onUpdate({ ...recording, keepForever: !recording.keepForever })}
-            className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+            className={`hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
               recording.keepForever
                 ? 'bg-teal-700 text-white hover:bg-teal-800'
                 : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
@@ -339,11 +318,21 @@ export function RecordingDetail({
               </>
             )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 px-3.5 text-xs font-semibold text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
+          >
+            <Share2 className="h-4 w-4" />
+            Share
+          </button>
+
           <button
             type="button"
             onClick={() => onDelete(recording)}
             aria-label="Delete recording"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400 transition-colors"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-red-50 hover:border-red-200 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400 transition-colors"
           >
             <Trash2 className="h-4 w-4" />
           </button>
@@ -351,9 +340,14 @@ export function RecordingDetail({
       </div>
 
       {/* Scrollable body */}
-      <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 space-y-7">
+      <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 space-y-6">
         {/* Identity & metadata */}
         <div>
+          <p className="lg:hidden mb-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+            {directionLabel}
+            {recording.autoRecorded ? ' · Auto-recorded' : ''}
+          </p>
+
           {editingTitle ? (
             <div className="space-y-2.5">
               <input
@@ -387,7 +381,7 @@ export function RecordingDetail({
               onClick={() => setEditingTitle(true)}
               className="group text-left"
             >
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 group-hover:text-teal-700 dark:group-hover:text-teal-400 transition-colors">
+              <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 group-hover:text-teal-700 dark:group-hover:text-teal-400 transition-colors">
                 {recording.contactName}
               </h2>
               {recording.phoneNumber && (
@@ -544,44 +538,24 @@ export function RecordingDetail({
           </div>
         </section>
 
-        {/* Share & Export */}
-        <section className="space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Share &amp; Export
-          </h3>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <button
-              type="button"
-              disabled={sharing || !audioBlob}
-              onClick={() => void handleNativeShare()}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
-            >
-              <Share2 className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-              Share audio
-            </button>
-            <a
-              href={`https://wa.me/?text=${whatsappText}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
-            >
-              <MessageCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              WhatsApp notes
-            </a>
-            <button
-              type="button"
-              disabled={!audioBlob}
-              onClick={handleDownload}
-              className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
-            >
-              <Download className="h-4 w-4 text-slate-600 dark:text-slate-300" />
-              Download
-            </button>
+        {/* Single Share button for desktop (mobile uses thumb-zone bottom bar + this inline option) */}
+        <section className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 px-4 py-3.5">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Share or export
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              WhatsApp, Google Drive, email, copy notes, or save file.
+            </p>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Stored locally on this device. On Android, tap Share audio to send the recording straight to WhatsApp, Google Drive, or any other app.
-          </p>
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Share2 className="h-4 w-4" />
+            Share
+          </button>
         </section>
 
         {/* Tags */}
@@ -591,7 +565,7 @@ export function RecordingDetail({
             <button
               type="button"
               onClick={() => setShowNewTag((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+              className="min-h-[36px] inline-flex items-center gap-1 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
             >
               <Plus className="h-3.5 w-3.5" />
               New tag
@@ -626,7 +600,7 @@ export function RecordingDetail({
                   key={tag.id}
                   type="button"
                   onClick={() => toggleTag(tag.id)}
-                  className={`min-h-[36px] inline-flex items-center gap-2 rounded-lg px-3 text-xs font-semibold transition-colors border ${
+                  className={`min-h-[40px] inline-flex items-center gap-2 rounded-xl px-3.5 text-xs font-semibold transition-colors border ${
                     active
                       ? 'text-white border-transparent'
                       : 'bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -669,7 +643,7 @@ export function RecordingDetail({
         </section>
 
         {/* Timestamped notes */}
-        <section className="space-y-3 pb-6">
+        <section className="space-y-3 pb-4">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Timestamped bookmarks
           </h3>
@@ -679,11 +653,11 @@ export function RecordingDetail({
               value={bookmarkText}
               onChange={(e) => setBookmarkText(e.target.value)}
               placeholder={`Pin note at ${formatDuration(currentTime)}…`}
-              className="min-h-[42px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+              className="min-h-[44px] flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
             />
             <button
               type="submit"
-              className="min-h-[42px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap"
             >
               <BookmarkPlus className="h-4 w-4 text-amber-600" />
               Pin
@@ -713,7 +687,7 @@ export function RecordingDetail({
                     type="button"
                     onClick={() => handleDeleteBookmark(bm.id)}
                     aria-label="Remove bookmark"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -723,6 +697,63 @@ export function RecordingDetail({
           )}
         </section>
       </div>
+
+      {/* Mobile thumb-zone bottom action bar (reachable one-handed!) */}
+      {onBack && (
+        <div className="lg:hidden grid grid-cols-3 gap-2.5 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#11151C]/95 backdrop-blur-md px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shrink-0">
+          <button
+            type="button"
+            onClick={onBack}
+            className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-slate-100 dark:bg-slate-800 px-3 text-sm font-semibold text-slate-900 dark:text-slate-100 active:scale-[0.98] transition-transform whitespace-nowrap"
+          >
+            <ArrowLeft className="h-5 w-5" />
+            Back
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onUpdate({ ...recording, keepForever: !recording.keepForever })}
+            className={`min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-2xl px-3 text-sm font-semibold active:scale-[0.98] transition-all whitespace-nowrap ${
+              recording.keepForever
+                ? 'bg-teal-50 dark:bg-teal-950/70 text-teal-800 dark:text-teal-300 border border-teal-600/40'
+                : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200'
+            }`}
+          >
+            {recording.keepForever ? (
+              <>
+                <ShieldCheck className="h-4 w-4" />
+                Kept
+              </>
+            ) : (
+              <>
+                <Shield className="h-4 w-4" />
+                Keep
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-2xl bg-teal-700 px-3 text-sm font-semibold text-white active:scale-[0.98] transition-transform whitespace-nowrap"
+          >
+            <Share2 className="h-4 w-4" />
+            Share
+          </button>
+        </div>
+      )}
+
+      <ShareSheet
+        open={shareOpen}
+        recording={recording}
+        durationSeconds={duration}
+        audioBlob={audioBlob}
+        busy={sharing}
+        onClose={() => setShareOpen(false)}
+        onShareAudio={() => void handleShareAudio()}
+        onDownload={handleDownload}
+        onCopySummary={() => void handleCopySummary()}
+      />
     </div>
   );
 }
