@@ -1,6 +1,21 @@
 # LineVault
 
+[![Android APK Build & Release](https://github.com/thilina227/LineVault/actions/workflows/android-apk.yml/badge.svg)](https://github.com/thilina227/LineVault/actions/workflows/android-apk.yml)
+[![Latest Release](https://img.shields.io/github/v/release/thilina227/LineVault?label=release)](https://github.com/thilina227/LineVault/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/thilina227/LineVault/total?label=downloads)](https://github.com/thilina227/LineVault/releases)
+[![Platform](https://img.shields.io/badge/platform-Android%20%7C%20Web-0F766E?logo=android&logoColor=white)](https://github.com/thilina227/LineVault/releases/latest)
+[![Storage](https://img.shields.io/badge/storage-Local--only%20(IndexedDB)-334155)](#features)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
+
 A mobile-first, 100% local-only call recorder and archive built with React, TypeScript, Vite, Tailwind CSS, IndexedDB, and the Web Audio API. No cloud accounts, no Firebase, and no API keys required. Packaged into an installable Android APK via Capacitor in GitHub Actions.
+
+## Download
+
+- **Latest Release (APK & SHA-256 checksum)**: [Download LineVault Latest Release](https://github.com/thilina227/LineVault/releases/latest)
+- **All Releases**: [Browse GitHub Releases](https://github.com/thilina227/LineVault/releases)
+- **Latest CI Build Artifacts**: [View Android APK Workflow Runs](https://github.com/thilina227/LineVault/actions/workflows/android-apk.yml)
+
+> Unsigned debug APKs are attached as `LineVault-<version>-debug.apk` until signing secrets are configured; signed releases are published as `LineVault-<version>.apk`.
 
 ## Features
 
