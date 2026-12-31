@@ -1,0 +1,6 @@
+{
+  "name": "LineVault",
+  "description": "Mobile-first call recorder and archive with dual-channel audio playback, tags, timestamped notes, auto-record triggers, configurable retention with keep-forever exceptions, WhatsApp sharing, and Google Drive upload.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
