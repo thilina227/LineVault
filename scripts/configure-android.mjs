@@ -3,6 +3,7 @@ import path from 'node:path';
 
 const manifestPath = path.resolve('android/app/src/main/AndroidManifest.xml');
 const gradlePath = path.resolve('android/app/build.gradle');
+const variablesGradlePath = path.resolve('android/variables.gradle');
 const nativeSrcDir = path.resolve('native-android/java/com/linevault/app');
 const nativeAidlDir = path.resolve('native-android/aidl/com/linevault/app');
 const androidJavaDir = path.resolve('android/app/src/main/java/com/linevault/app');
@@ -159,10 +160,25 @@ public class MainActivity extends BridgeActivity {
 }
 
 function configureGradleVersionAndSigning() {
+  // Shizuku API 13.1.5 requires minSdkVersion >= 24 (Android 7.0+)
+  if (fs.existsSync(variablesGradlePath)) {
+    let vars = fs.readFileSync(variablesGradlePath, 'utf8');
+    const updated = vars.replace(/minSdkVersion\s*=\s*(\d+)/, (match, ver) =>
+      Number.parseInt(ver, 10) < 24 ? 'minSdkVersion = 24' : match
+    );
+    if (updated !== vars) {
+      fs.writeFileSync(variablesGradlePath, updated, 'utf8');
+      console.log('Bumped minSdkVersion to 24 in android/variables.gradle');
+    }
+  }
+
   if (!fs.existsSync(gradlePath)) {
     throw new Error(`build.gradle not found at ${gradlePath}`);
   }
   let gradle = fs.readFileSync(gradlePath, 'utf8');
+  gradle = gradle.replace(/minSdkVersion\s+(\d+)/, (match, ver) =>
+    Number.parseInt(ver, 10) < 24 ? 'minSdkVersion 24' : match
+  );
 
   const rawVersion = (process.env.APP_VERSION || '').trim().replace(/^v/i, '');
   if (rawVersion) {
