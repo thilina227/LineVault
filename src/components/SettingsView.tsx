@@ -105,7 +105,10 @@ export function SettingsView({
   };
 
   const allRequiredGranted = Boolean(
-    nativeStatus?.permissions.recordAudio && nativeStatus?.permissions.readPhoneState
+    nativeStatus?.permissions.recordAudio &&
+      nativeStatus?.permissions.readPhoneState &&
+      nativeStatus?.permissions.readCallLog &&
+      nativeStatus?.permissions.readContacts
   );
 
   return (
@@ -172,7 +175,8 @@ export function SettingsView({
                 {[
                   { label: 'Microphone (required)', ok: nativeStatus.permissions.recordAudio },
                   { label: 'Phone state (required)', ok: nativeStatus.permissions.readPhoneState },
-                  { label: 'Call log (caller number)', ok: nativeStatus.permissions.readCallLog },
+                  { label: 'Call log (number & Google Caller ID)', ok: nativeStatus.permissions.readCallLog },
+                  { label: 'Contacts (Google contact name)', ok: Boolean(nativeStatus.permissions.readContacts) },
                   { label: 'Notifications (active call bar)', ok: nativeStatus.permissions.notifications },
                 ].map((item) => (
                   <li key={item.label} className="flex items-center justify-between gap-2">

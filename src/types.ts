@@ -41,6 +41,8 @@ export interface CallRecording {
   keepForever: boolean;
   autoRecorded: boolean;
   captureSource: 'mic' | 'dual' | 'import';
+  audioSilenced?: boolean;
+  audioSource?: string;
 }
 
 export interface AppSettings {

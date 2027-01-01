@@ -19,6 +19,7 @@ function ensureManifestPermissionsAndComponents() {
     'android.permission.READ_MEDIA_AUDIO',
     'android.permission.READ_PHONE_STATE',
     'android.permission.READ_CALL_LOG',
+    'android.permission.READ_CONTACTS',
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_MICROPHONE',
     'android.permission.POST_NOTIFICATIONS',

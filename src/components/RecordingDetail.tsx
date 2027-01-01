@@ -384,7 +384,7 @@ export function RecordingDetail({
               <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 group-hover:text-teal-700 dark:group-hover:text-teal-400 transition-colors">
                 {recording.contactName}
               </h2>
-              {recording.phoneNumber && (
+              {recording.phoneNumber && recording.phoneNumber !== recording.contactName && (
                 <p className="mt-0.5 font-mono text-sm text-slate-500 dark:text-slate-400 tabular-nums">
                   {recording.phoneNumber}
                 </p>
@@ -536,6 +536,16 @@ export function RecordingDetail({
               </button>
             </div>
           </div>
+
+          {(recording.audioSilenced ||
+            (recording.autoRecorded &&
+              recording.waveformYou.length > 0 &&
+              recording.waveformYou.every((v) => v <= 0.07))) && (
+            <p className="mt-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
+              No voice audio detected in this recording. On unrooted Google Pixel devices (Android 14/15), the OS mutes third-party microphone apps during cellular calls. Try switching to speakerphone, or use the Google Phone app&apos;s built-in call recorder and import the file.
+              {recording.audioSource ? ` (Source: ${recording.audioSource})` : ''}
+            </p>
+          )}
         </section>
 
         {/* Single Share button for desktop (mobile uses thumb-zone bottom bar + this inline option) */}

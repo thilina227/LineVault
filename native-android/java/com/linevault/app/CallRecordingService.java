@@ -14,7 +14,9 @@ import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaRecorder;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 import android.util.TypedValue;
@@ -50,6 +52,26 @@ public class CallRecordingService extends Service {
     private String currentNumber = "";
     private View overlayView;
     private WindowManager windowManager;
+    private final Handler ampHandler = new Handler(Looper.getMainLooper());
+    private int peakAmplitude = 0;
+    private String audioSourceUsed = "";
+    private final Runnable ampSampler = new Runnable() {
+        @Override
+        public void run() {
+            MediaRecorder mr = mediaRecorder;
+            if (mr != null) {
+                try {
+                    int amp = mr.getMaxAmplitude();
+                    if (amp > peakAmplitude) {
+                        peakAmplitude = amp;
+                    }
+                } catch (Exception ignored) {
+                    // Ignore transient state errors
+                }
+                ampHandler.postDelayed(this, 800L);
+            }
+        }
+    };
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -202,23 +224,39 @@ public class CallRecordingService extends Service {
         startedAt = System.currentTimeMillis();
         currentOutputFile = new File(CallRecorderPrefs.getPendingDir(this), currentId + ".m4a");
         int bitrate = CallRecorderPrefs.getBitrate(this);
+        peakAmplitude = 0;
+        audioSourceUsed = "";
 
-        // Prefer VOICE_COMMUNICATION, fall back to MIC if unsupported on device
-        if (!tryStartMediaRecorder(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bitrate)) {
-            if (!tryStartMediaRecorder(MediaRecorder.AudioSource.MIC, bitrate)) {
-                CallRecorderPrefs.setLastError(this, "Android could not open the microphone during the call.");
-                Log.e(TAG, "Both VOICE_COMMUNICATION and MIC sources failed.");
-                safeDelete(currentOutputFile);
-                CallRecorderPrefs.clearActiveRecording(this);
-                removeRecordingOverlay();
-                stopForegroundCompat();
-                stopSelf();
-                return;
-            }
+        // Prefer MIC (open room/speakerphone audio), then VOICE_RECOGNITION, then VOICE_COMMUNICATION.
+        // VOICE_COMMUNICATION is meant for VoIP and is silently zeroed by Android during cellular calls.
+        boolean started = false;
+        if (tryStartMediaRecorder(MediaRecorder.AudioSource.MIC, bitrate)) {
+            audioSourceUsed = "MIC";
+            started = true;
+        } else if (tryStartMediaRecorder(MediaRecorder.AudioSource.VOICE_RECOGNITION, bitrate)) {
+            audioSourceUsed = "VOICE_RECOGNITION";
+            started = true;
+        } else if (tryStartMediaRecorder(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bitrate)) {
+            audioSourceUsed = "VOICE_COMMUNICATION";
+            started = true;
         }
 
+        if (!started) {
+            CallRecorderPrefs.setLastError(this, "Android could not open the microphone during the call.");
+            Log.e(TAG, "MIC, VOICE_RECOGNITION, and VOICE_COMMUNICATION sources all failed.");
+            safeDelete(currentOutputFile);
+            CallRecorderPrefs.clearActiveRecording(this);
+            removeRecordingOverlay();
+            stopForegroundCompat();
+            stopSelf();
+            return;
+        }
+
+        ampHandler.removeCallbacks(ampSampler);
+        ampHandler.postDelayed(ampSampler, 800L);
+
         CallRecorderPrefs.setActiveRecording(this, currentId, startedAt, currentDirection, currentNumber);
-        Log.i(TAG, "Started call recording: " + currentId);
+        Log.i(TAG, "Started call recording: " + currentId + " using " + audioSourceUsed);
     }
 
     private int dp(int value) {
@@ -344,11 +382,20 @@ public class CallRecordingService extends Service {
     }
 
     private void stopRecordingAndShutdown() {
+        ampHandler.removeCallbacks(ampSampler);
         MediaRecorder mr = mediaRecorder;
         mediaRecorder = null;
         boolean savedAudio = false;
 
         if (mr != null) {
+            try {
+                int finalAmp = mr.getMaxAmplitude();
+                if (finalAmp > peakAmplitude) {
+                    peakAmplitude = finalAmp;
+                }
+            } catch (Exception ignored) {
+                // Ignore amplitude read errors on stop
+            }
             try {
                 mr.stop();
                 savedAudio = currentOutputFile != null && currentOutputFile.exists() && currentOutputFile.length() > 512;
@@ -380,21 +427,34 @@ public class CallRecordingService extends Service {
 
     private void writeMetadataFile() {
         try {
+            CallerLookup.CallerInfo info = CallerLookup.resolveForCall(
+                    this,
+                    startedAt,
+                    currentNumber,
+                    currentDirection
+            );
+            String finalNumber = !info.phoneNumber.isEmpty() ? info.phoneNumber : (currentNumber != null ? currentNumber : "");
+            String finalName = info.contactName != null ? info.contactName : "";
+            String finalDirection = !info.direction.isEmpty() ? info.direction : (currentDirection != null ? currentDirection : "incoming");
+
             long durationSec = Math.max(1, (System.currentTimeMillis() - startedAt) / 1000L);
             JSONObject meta = new JSONObject();
             meta.put("id", currentId);
-            meta.put("phoneNumber", currentNumber != null ? currentNumber : "");
-            meta.put("direction", currentDirection != null ? currentDirection : "incoming");
+            meta.put("phoneNumber", finalNumber);
+            meta.put("contactName", finalName);
+            meta.put("direction", finalDirection);
             meta.put("createdAt", startedAt);
             meta.put("durationSeconds", durationSec);
             meta.put("sizeBytes", currentOutputFile.length());
             meta.put("mimeType", "audio/mp4");
+            meta.put("peakAmplitude", peakAmplitude);
+            meta.put("audioSource", audioSourceUsed);
 
             File metaFile = new File(CallRecorderPrefs.getPendingDir(this), currentId + ".json");
             try (FileOutputStream fos = new FileOutputStream(metaFile)) {
                 fos.write(meta.toString().getBytes(StandardCharsets.UTF_8));
             }
-            Log.i(TAG, "Saved pending recording metadata: " + metaFile.getName());
+            Log.i(TAG, "Saved pending recording metadata: " + metaFile.getName() + " peakAmp=" + peakAmplitude);
         } catch (Exception e) {
             Log.e(TAG, "Failed to write metadata file", e);
         }
@@ -417,6 +477,7 @@ public class CallRecordingService extends Service {
 
     @Override
     public void onDestroy() {
+        ampHandler.removeCallbacks(ampSampler);
         removeRecordingOverlay();
         if (mediaRecorder != null) {
             stopRecordingAndShutdown();

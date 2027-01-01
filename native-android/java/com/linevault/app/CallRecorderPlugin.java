@@ -42,6 +42,7 @@ public class CallRecorderPlugin extends Plugin {
         perms.put("recordAudio", isGranted(Manifest.permission.RECORD_AUDIO));
         perms.put("readPhoneState", isGranted(Manifest.permission.READ_PHONE_STATE));
         perms.put("readCallLog", isGranted(Manifest.permission.READ_CALL_LOG));
+        perms.put("readContacts", isGranted(Manifest.permission.READ_CONTACTS));
         boolean notifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
                 || isGranted(Manifest.permission.POST_NOTIFICATIONS);
         perms.put("notifications", notifications);
@@ -105,7 +106,8 @@ public class CallRecorderPlugin extends Plugin {
         String[] base = new String[]{
                 Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.READ_PHONE_STATE,
-                Manifest.permission.READ_CALL_LOG
+                Manifest.permission.READ_CALL_LOG,
+                Manifest.permission.READ_CONTACTS
         };
         for (String p : base) {
             if (!isGranted(p)) needed.add(p);
@@ -162,14 +164,42 @@ public class CallRecorderPlugin extends Plugin {
                     String id = obj.optString("id", "");
                     File audioFile = new File(pendingDir, id + ".m4a");
                     if (!id.isEmpty() && audioFile.exists() && audioFile.length() > 512) {
+                        String rawNumber = obj.optString("phoneNumber", "");
+                        String rawName = obj.optString("contactName", "");
+                        String rawDirection = obj.optString("direction", "incoming");
+                        long createdAt = obj.optLong("createdAt", metaFile.lastModified());
+
+                        // Re-resolve from CallLog + Google Contacts at import time in case Pixel
+                        // finished writing the CallLog row or Caller ID name after hangup.
+                        if (rawNumber.isEmpty() || rawName.isEmpty() || rawName.equals(rawNumber)) {
+                            CallerLookup.CallerInfo resolved = CallerLookup.resolveForCall(
+                                    getContext(),
+                                    createdAt,
+                                    rawNumber,
+                                    rawDirection
+                            );
+                            if (!resolved.phoneNumber.isEmpty()) {
+                                rawNumber = resolved.phoneNumber;
+                            }
+                            if (!resolved.contactName.isEmpty()) {
+                                rawName = resolved.contactName;
+                            }
+                            if (!resolved.direction.isEmpty()) {
+                                rawDirection = resolved.direction;
+                            }
+                        }
+
                         JSObject item = new JSObject();
                         item.put("id", id);
-                        item.put("phoneNumber", obj.optString("phoneNumber", ""));
-                        item.put("direction", obj.optString("direction", "incoming"));
-                        item.put("createdAt", obj.optLong("createdAt", metaFile.lastModified()));
+                        item.put("phoneNumber", rawNumber);
+                        item.put("contactName", rawName);
+                        item.put("direction", rawDirection);
+                        item.put("createdAt", createdAt);
                         item.put("durationSeconds", obj.optDouble("durationSeconds", 0));
                         item.put("sizeBytes", audioFile.length());
                         item.put("mimeType", obj.optString("mimeType", "audio/mp4"));
+                        item.put("peakAmplitude", obj.optInt("peakAmplitude", -1));
+                        item.put("audioSource", obj.optString("audioSource", ""));
                         list.put(item);
                     }
                 } catch (Exception ignored) {

@@ -5,6 +5,7 @@ export interface NativeRecorderPermissions {
   recordAudio: boolean;
   readPhoneState: boolean;
   readCallLog: boolean;
+  readContacts?: boolean;
   notifications: boolean;
   overlay: boolean;
   batteryUnrestricted: boolean;
@@ -21,11 +22,14 @@ export interface NativeRecorderStatus {
 interface PendingNativeMeta {
   id: string;
   phoneNumber: string;
+  contactName?: string;
   direction: string;
   createdAt: number;
   durationSeconds: number;
   sizeBytes: number;
   mimeType: string;
+  peakAmplitude?: number;
+  audioSource?: string;
 }
 
 interface CallRecorderNativePlugin {
@@ -160,10 +164,16 @@ export async function importPendingNativeRecordings(
         const direction: CallDirection =
           meta.direction === 'outgoing' ? 'outgoing' : 'incoming';
 
+        const phoneNumber = meta.phoneNumber?.trim() || '';
+        const resolvedName = meta.contactName?.trim() || '';
+        const displayName = resolvedName || phoneNumber || 'Unknown Caller';
+        const isSilenced =
+          extracted.isSilent || (typeof meta.peakAmplitude === 'number' && meta.peakAmplitude === 0);
+
         const recording: CallRecording = {
           id: meta.id,
-          contactName: meta.phoneNumber?.trim() || 'Unknown Caller',
-          phoneNumber: meta.phoneNumber?.trim() || '',
+          contactName: displayName,
+          phoneNumber,
           direction,
           createdAt: meta.createdAt || Date.now(),
           durationSeconds:
@@ -179,6 +189,8 @@ export async function importPendingNativeRecordings(
           keepForever: false,
           autoRecorded: true,
           captureSource: 'mic',
+          audioSilenced: isSilenced,
+          audioSource: meta.audioSource || undefined,
         };
 
         await saveFn(recording, blob);

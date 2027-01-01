@@ -687,6 +687,11 @@ export default function App() {
                                 {formatDuration(rec.durationSeconds)}
                               </span>
                             </div>
+                            {rec.phoneNumber && rec.phoneNumber !== rec.contactName && (
+                              <div className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                {rec.phoneNumber}
+                              </div>
+                            )}
 
                             {/* Unboxed clean typographic metadata */}
                             <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">

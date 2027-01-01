@@ -104,14 +104,25 @@ export function getFileExtension(mimeType: string): string {
 }
 
 export function buildRecordingFilename(recording: CallRecording): string {
-  const safeName = (recording.contactName || recording.phoneNumber || 'call')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 40) || 'call';
+  const cleanPart = (val: string) =>
+    val
+      .replace(/[^a-zA-Z0-9+_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+
+  const name = (recording.contactName || '').trim();
+  const number = (recording.phoneNumber || '').trim();
+  const parts: string[] = [];
+  if (name && name.toLowerCase() !== 'unknown caller') {
+    parts.push(cleanPart(name).slice(0, 32));
+  }
+  if (number && number !== name) {
+    parts.push(cleanPart(number).slice(0, 20));
+  }
+  const identity = parts.filter(Boolean).join('_') || 'Unknown_Caller';
   const d = new Date(recording.createdAt);
   const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}-${String(d.getMinutes()).padStart(2, '0')}`;
   const ext = getFileExtension(recording.mimeType);
-  return `LineVault_${safeName}_${stamp}.${ext}`;
+  return `LineVault_${identity}_${stamp}.${ext}`;
 }
 
 function downsampleChannel(data: Float32Array, bars: number): number[] {
@@ -142,6 +153,7 @@ export async function extractAudioMetadata(
   channels: 1 | 2;
   waveformYou: number[];
   waveformCaller: number[];
+  isSilent: boolean;
 }> {
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new AudioCtx();
@@ -150,12 +162,24 @@ export async function extractAudioMetadata(
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
     const durationSeconds = audioBuffer.duration || 0;
     const ch0 = audioBuffer.getChannelData(0);
+
+    let peakAbs = 0;
+    const stride = Math.max(1, Math.floor(ch0.length / 8000));
+    for (let i = 0; i < ch0.length; i += stride) {
+      const a = Math.abs(ch0[i]);
+      if (a > peakAbs) peakAbs = a;
+    }
+
     const waveformYou = downsampleChannel(ch0, bars);
 
     if (audioBuffer.numberOfChannels >= 2) {
       const ch1 = audioBuffer.getChannelData(1);
+      for (let i = 0; i < ch1.length; i += stride) {
+        const a = Math.abs(ch1[i]);
+        if (a > peakAbs) peakAbs = a;
+      }
       const waveformCaller = downsampleChannel(ch1, bars);
-      return { durationSeconds, channels: 2, waveformYou, waveformCaller };
+      return { durationSeconds, channels: 2, waveformYou, waveformCaller, isSilent: peakAbs < 0.002 };
     }
 
     // Mono fallback: mirror gently with subtle attenuation for display consistency
@@ -164,6 +188,7 @@ export async function extractAudioMetadata(
       channels: 1,
       waveformYou,
       waveformCaller: waveformYou.map((v) => Number((v * 0.65).toFixed(3))),
+      isSilent: peakAbs < 0.002,
     };
   } catch {
     // Graceful fallback if browser cannot decode container metadata
@@ -173,6 +198,7 @@ export async function extractAudioMetadata(
       channels: 1,
       waveformYou: flat,
       waveformCaller: flat.map((v) => Number((v * 0.6).toFixed(3))),
+      isSilent: false,
     };
   } finally {
     await ctx.close().catch(() => {});
