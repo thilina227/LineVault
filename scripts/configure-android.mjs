@@ -55,9 +55,20 @@ function ensureManifestPermissionsAndComponents() {
         </receiver>`);
   }
 
+  if (!xml.includes('RecordTrampolineActivity')) {
+    additions.push(`        <activity
+            android:name=".RecordTrampolineActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:exported="false" />`);
+  }
+
   if (additions.length > 0) {
     xml = xml.replace('</application>', `\n${additions.join('\n\n')}\n    </application>`);
-    console.log('Registered CallRecordingService and CallStateReceiver in AndroidManifest.xml');
+    console.log('Registered native call recording components in AndroidManifest.xml');
   }
 
   fs.writeFileSync(manifestPath, xml, 'utf8');

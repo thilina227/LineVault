@@ -9,10 +9,20 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
 import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.IBinder;
+import android.provider.Settings;
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import org.json.JSONObject;
@@ -38,6 +48,8 @@ public class CallRecordingService extends Service {
     private long startedAt;
     private String currentDirection = "incoming";
     private String currentNumber = "";
+    private View overlayView;
+    private WindowManager windowManager;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -145,10 +157,14 @@ public class CallRecordingService extends Service {
                 != PackageManager.PERMISSION_GRANTED) {
             CallRecorderPrefs.setLastError(this, "Microphone permission is not granted.");
             Log.w(TAG, "RECORD_AUDIO permission missing; skipping auto-record.");
+            RecordTrampolineActivity.notifyServiceAttemptDone();
             stopSelf();
             return;
         }
 
+        showRecordingOverlay();
+
+        boolean fgStarted = false;
         try {
             Notification notification = buildActiveNotification();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -160,17 +176,26 @@ public class CallRecordingService extends Service {
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
+            fgStarted = true;
         } catch (Exception e) {
-            CallRecorderPrefs.setLastError(
-                    this,
-                    "Android blocked background mic start. Enable 'Display over other apps' and 'Battery unrestricted' in Settings."
-            );
+            String detail = e.getClass().getSimpleName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
+            CallRecorderPrefs.setLastError(this, "Android blocked mic start (" + detail + ").");
             Log.w(TAG, "Android blocked background microphone foreground service", e);
+            removeRecordingOverlay();
             postTapToRecordFallbackNotification();
             stopSelf();
             return;
+        } finally {
+            RecordTrampolineActivity.notifyServiceAttemptDone();
+            if (!fgStarted) {
+                removeRecordingOverlay();
+            }
         }
 
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.cancel(FALLBACK_NOTIFICATION_ID);
+        }
         CallRecorderPrefs.clearLastError(this);
 
         currentId = "native-" + System.currentTimeMillis();
@@ -181,9 +206,11 @@ public class CallRecordingService extends Service {
         // Prefer VOICE_COMMUNICATION, fall back to MIC if unsupported on device
         if (!tryStartMediaRecorder(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bitrate)) {
             if (!tryStartMediaRecorder(MediaRecorder.AudioSource.MIC, bitrate)) {
+                CallRecorderPrefs.setLastError(this, "Android could not open the microphone during the call.");
                 Log.e(TAG, "Both VOICE_COMMUNICATION and MIC sources failed.");
                 safeDelete(currentOutputFile);
                 CallRecorderPrefs.clearActiveRecording(this);
+                removeRecordingOverlay();
                 stopForegroundCompat();
                 stopSelf();
                 return;
@@ -192,6 +219,96 @@ public class CallRecordingService extends Service {
 
         CallRecorderPrefs.setActiveRecording(this, currentId, startedAt, currentDirection, currentNumber);
         Log.i(TAG, "Started call recording: " + currentId);
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                value,
+                getResources().getDisplayMetrics()
+        ));
+    }
+
+    private void showRecordingOverlay() {
+        if (overlayView != null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            return;
+        }
+        try {
+            windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (windowManager == null) return;
+
+            LinearLayout pill = new LinearLayout(this);
+            pill.setOrientation(LinearLayout.HORIZONTAL);
+            pill.setGravity(Gravity.CENTER_VERTICAL);
+            pill.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#E6111827"));
+            bg.setCornerRadius(dp(99));
+            bg.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
+            pill.setBackground(bg);
+
+            View dot = new View(this);
+            LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(8), dp(8));
+            dotParams.setMarginEnd(dp(6));
+            dot.setLayoutParams(dotParams);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(Color.parseColor("#EF4444"));
+            dot.setBackground(dotBg);
+            pill.addView(dot);
+
+            TextView label = new TextView(this);
+            label.setText("REC");
+            label.setTextColor(Color.WHITE);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            label.setAllCaps(true);
+            label.setPadding(0, 0, dp(8), 0);
+            pill.addView(label);
+
+            TextView stopBtn = new TextView(this);
+            stopBtn.setText("Stop");
+            stopBtn.setTextColor(Color.parseColor("#FCA5A5"));
+            stopBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            stopBtn.setOnClickListener(v -> stopRecordingAndShutdown());
+            pill.addView(stopBtn);
+
+            int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    //noinspection deprecation
+                    : WindowManager.LayoutParams.TYPE_PHONE;
+
+            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
+                    PixelFormat.TRANSLUCENT
+            );
+            params.gravity = Gravity.TOP | Gravity.END;
+            params.x = dp(12);
+            params.y = dp(48);
+
+            windowManager.addView(pill, params);
+            overlayView = pill;
+        } catch (Exception e) {
+            Log.w(TAG, "Could not show recording overlay: " + e.getMessage());
+            overlayView = null;
+        }
+    }
+
+    private void removeRecordingOverlay() {
+        if (overlayView != null && windowManager != null) {
+            try {
+                windowManager.removeView(overlayView);
+            } catch (Exception ignored) {
+                // Already detached
+            }
+        }
+        overlayView = null;
     }
 
     private boolean tryStartMediaRecorder(int audioSource, int bitrate) {
@@ -256,6 +373,7 @@ public class CallRecordingService extends Service {
         CallRecorderPrefs.clearActiveRecording(this);
         currentOutputFile = null;
         currentId = null;
+        removeRecordingOverlay();
         stopForegroundCompat();
         stopSelf();
     }
@@ -299,6 +417,7 @@ public class CallRecordingService extends Service {
 
     @Override
     public void onDestroy() {
+        removeRecordingOverlay();
         if (mediaRecorder != null) {
             stopRecordingAndShutdown();
         }

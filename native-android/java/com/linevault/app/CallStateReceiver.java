@@ -65,12 +65,35 @@ public class CallStateReceiver extends BroadcastReceiver {
             serviceIntent.putExtra(CallRecordingService.EXTRA_DIRECTION, direction);
             serviceIntent.putExtra(CallRecordingService.EXTRA_NUMBER, storedNumber);
 
+            boolean canOverlay = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M
+                    || android.provider.Settings.canDrawOverlays(context);
+
+            if (canOverlay) {
+                Intent trampoline = new Intent(context, RecordTrampolineActivity.class);
+                trampoline.addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_NO_ANIMATION
+                                | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                );
+                trampoline.putExtra(CallRecordingService.EXTRA_DIRECTION, direction);
+                trampoline.putExtra(CallRecordingService.EXTRA_NUMBER, storedNumber);
+                try {
+                    context.startActivity(trampoline);
+                    return;
+                } catch (Exception e) {
+                    String detail = e.getClass().getSimpleName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
+                    CallRecorderPrefs.setLastError(context, "Could not launch foreground trampoline (" + detail + ").");
+                    Log.w(TAG, "Trampoline launch failed, falling back to direct service start", e);
+                }
+            }
+
             try {
                 ContextCompat.startForegroundService(context, serviceIntent);
             } catch (Exception e) {
+                String detail = e.getClass().getSimpleName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
                 CallRecorderPrefs.setLastError(
                         context,
-                        "Android blocked starting the call recorder in the background. Enable 'Display over other apps' and 'Unrestricted battery' in Settings."
+                        "Android blocked starting the call recorder (" + detail + ")."
                 );
                 Log.w(TAG, "Could not start CallRecordingService: " + e.getMessage());
             }
