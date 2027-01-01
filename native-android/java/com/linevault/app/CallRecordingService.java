@@ -26,6 +26,7 @@ public class CallRecordingService extends Service {
     public static final String ACTION_STOP = "com.linevault.app.action.STOP_RECORDING";
     public static final String EXTRA_DIRECTION = "direction";
     public static final String EXTRA_NUMBER = "number";
+    public static final String EXTRA_START_FROM_TAP = "start_from_tap";
 
     private static final String CHANNEL_ID = "linevault_recording";
     private static final int NOTIFICATION_ID = 4401;
@@ -119,7 +120,10 @@ public class CallRecordingService extends Service {
         if (manager == null) return;
 
         Intent openIntent = new Intent(this, MainActivity.class);
-        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        openIntent.putExtra(EXTRA_START_FROM_TAP, true);
+        openIntent.putExtra(EXTRA_DIRECTION, currentDirection);
+        openIntent.putExtra(EXTRA_NUMBER, currentNumber);
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             piFlags |= PendingIntent.FLAG_IMMUTABLE;
@@ -129,7 +133,7 @@ public class CallRecordingService extends Service {
         Notification note = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle("Call detected — tap to record")
-                .setContentText("Android blocked background mic start. Open LineVault to record this call.")
+                .setContentText("Enable 'Display over other apps' in LineVault Settings for hands-free auto-record.")
                 .setAutoCancel(true)
                 .setContentIntent(openPending)
                 .build();
@@ -139,6 +143,7 @@ public class CallRecordingService extends Service {
     private void startForegroundAndRecord() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
+            CallRecorderPrefs.setLastError(this, "Microphone permission is not granted.");
             Log.w(TAG, "RECORD_AUDIO permission missing; skipping auto-record.");
             stopSelf();
             return;
@@ -156,11 +161,17 @@ public class CallRecordingService extends Service {
                 startForeground(NOTIFICATION_ID, notification);
             }
         } catch (Exception e) {
+            CallRecorderPrefs.setLastError(
+                    this,
+                    "Android blocked background mic start. Enable 'Display over other apps' and 'Battery unrestricted' in Settings."
+            );
             Log.w(TAG, "Android blocked background microphone foreground service", e);
             postTapToRecordFallbackNotification();
             stopSelf();
             return;
         }
+
+        CallRecorderPrefs.clearLastError(this);
 
         currentId = "native-" + System.currentTimeMillis();
         startedAt = System.currentTimeMillis();

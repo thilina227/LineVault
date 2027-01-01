@@ -13,7 +13,9 @@ import {
   getNativeRecorderStatus,
   isNativeCallRecorderAvailable,
   NativeRecorderStatus,
+  requestBatteryExemption,
   requestNativeCallPermissions,
+  requestOverlayPermission,
   stopActiveNativeRecording,
 } from '../lib/nativeCallRecorder';
 
@@ -166,7 +168,7 @@ export function SettingsView({
             </div>
 
             {nativeStatus && (
-              <ul className="space-y-2 text-xs">
+              <ul className="space-y-2.5 text-xs">
                 {[
                   { label: 'Microphone (required)', ok: nativeStatus.permissions.recordAudio },
                   { label: 'Phone state (required)', ok: nativeStatus.permissions.readPhoneState },
@@ -196,7 +198,64 @@ export function SettingsView({
                     </span>
                   </li>
                 ))}
+
+                {/* Android 12–15+ background microphone auto-start exemptions */}
+                <li className="flex items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-800 pt-2.5">
+                  <div className="min-w-0">
+                    <div className="text-slate-800 dark:text-slate-200 font-medium">
+                      Display over other apps
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Allows hands-free auto-record on Android 12+
+                    </div>
+                  </div>
+                  {nativeStatus.permissions.overlay ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Allowed
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void requestOverlayPermission()}
+                      className="min-h-[34px] rounded-lg bg-amber-600 px-3 text-[11px] font-semibold text-white hover:bg-amber-700 shrink-0"
+                    >
+                      Allow
+                    </button>
+                  )}
+                </li>
+
+                <li className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-slate-800 dark:text-slate-200 font-medium">
+                      Unrestricted battery
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Prevents Android from pausing call listener
+                    </div>
+                  </div>
+                  {nativeStatus.permissions.batteryUnrestricted ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Allowed
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void requestBatteryExemption()}
+                      className="min-h-[34px] rounded-lg bg-amber-600 px-3 text-[11px] font-semibold text-white hover:bg-amber-700 shrink-0"
+                    >
+                      Allow
+                    </button>
+                  )}
+                </li>
               </ul>
+            )}
+
+            {nativeStatus?.lastError && (
+              <p className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                Last attempt: {nativeStatus.lastError}
+              </p>
             )}
 
             <div className="flex flex-wrap gap-2 pt-1">
@@ -478,7 +537,7 @@ export function SettingsView({
           Using LineVault on Android
         </h2>
         <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-          Grant Microphone, Phone state, Call log, and Notifications permissions above to let LineVault automatically start recording when calls connect. Because Android 10+ restricts direct cellular line audio capture for third-party apps, the native service records via your microphone—turn on speakerphone for clearest capture of both voices. On some Android 14+ devices that block background microphone start, LineVault shows a tap-to-record notification during the call.
+          Grant Microphone, Phone state, Call log, and Notifications permissions above, then allow Display over other apps and Unrestricted battery so Android lets LineVault start recording automatically in the background when calls connect. Because Android 10+ restricts direct cellular line audio capture for third-party apps, the native service records via your microphone—turn on speakerphone for clearest capture of both voices.
         </p>
       </section>
     </div>

@@ -68,6 +68,10 @@ public class CallStateReceiver extends BroadcastReceiver {
             try {
                 ContextCompat.startForegroundService(context, serviceIntent);
             } catch (Exception e) {
+                CallRecorderPrefs.setLastError(
+                        context,
+                        "Android blocked starting the call recorder in the background. Enable 'Display over other apps' and 'Unrestricted battery' in Settings."
+                );
                 Log.w(TAG, "Could not start CallRecordingService: " + e.getMessage());
             }
             return;

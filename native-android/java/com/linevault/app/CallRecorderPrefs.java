@@ -20,6 +20,7 @@ final class CallRecorderPrefs {
     private static final String KEY_ACTIVE_START = "active_start";
     private static final String KEY_ACTIVE_DIRECTION = "active_direction";
     private static final String KEY_ACTIVE_NUMBER = "active_number";
+    private static final String KEY_LAST_ERROR = "last_error";
 
     private CallRecorderPrefs() {}
 
@@ -142,6 +143,18 @@ final class CallRecorderPrefs {
         if ("standard".equals(quality)) return 64000;
         if ("studio".equals(quality)) return 192000;
         return 128000;
+    }
+
+    static void setLastError(Context context, String error) {
+        get(context).edit().putString(KEY_LAST_ERROR, error != null ? error : "").apply();
+    }
+
+    static String getLastError(Context context) {
+        return get(context).getString(KEY_LAST_ERROR, "");
+    }
+
+    static void clearLastError(Context context) {
+        get(context).edit().remove(KEY_LAST_ERROR).apply();
     }
 
     static boolean shouldAutoRecord(Context context, String direction, String number) {

@@ -22,6 +22,8 @@ function ensureManifestPermissionsAndComponents() {
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_MICROPHONE',
     'android.permission.POST_NOTIFICATIONS',
+    'android.permission.SYSTEM_ALERT_WINDOW',
+    'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
   ];
 
   const missingPerms = permissions.filter((perm) => !xml.includes(perm));
@@ -75,7 +77,9 @@ function copyNativeJavaSourcesAndRegisterPlugin() {
 
   const mainActivityJava = `package com.linevault.app;
 
+import android.content.Intent;
 import android.os.Bundle;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -83,6 +87,31 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CallRecorderPlugin.class);
         super.onCreate(savedInstanceState);
+        handleStartRecordingIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleStartRecordingIntent(intent);
+    }
+
+    private void handleStartRecordingIntent(Intent intent) {
+        if (intent != null && intent.getBooleanExtra(CallRecordingService.EXTRA_START_FROM_TAP, false)) {
+            intent.removeExtra(CallRecordingService.EXTRA_START_FROM_TAP);
+            Intent serviceIntent = new Intent(this, CallRecordingService.class);
+            serviceIntent.setAction(CallRecordingService.ACTION_START);
+            serviceIntent.putExtra(
+                    CallRecordingService.EXTRA_DIRECTION,
+                    intent.getStringExtra(CallRecordingService.EXTRA_DIRECTION)
+            );
+            serviceIntent.putExtra(
+                    CallRecordingService.EXTRA_NUMBER,
+                    intent.getStringExtra(CallRecordingService.EXTRA_NUMBER)
+            );
+            ContextCompat.startForegroundService(this, serviceIntent);
+        }
     }
 }
 `;

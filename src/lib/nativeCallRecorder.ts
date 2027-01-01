@@ -6,6 +6,8 @@ export interface NativeRecorderPermissions {
   readPhoneState: boolean;
   readCallLog: boolean;
   notifications: boolean;
+  overlay: boolean;
+  batteryUnrestricted: boolean;
 }
 
 export interface NativeRecorderStatus {
@@ -13,6 +15,7 @@ export interface NativeRecorderStatus {
   isRecording: boolean;
   pendingCount: number;
   autoRecordEnabled: boolean;
+  lastError?: string;
 }
 
 interface PendingNativeMeta {
@@ -28,6 +31,8 @@ interface PendingNativeMeta {
 interface CallRecorderNativePlugin {
   getStatus: () => Promise<NativeRecorderStatus>;
   requestPermissions: () => Promise<NativeRecorderStatus>;
+  requestOverlayPermission: () => Promise<NativeRecorderStatus>;
+  requestBatteryExemption: () => Promise<NativeRecorderStatus>;
   syncSettings: (settings: {
     autoRecordEnabled: boolean;
     autoRecordScope: string;
@@ -78,6 +83,26 @@ export async function requestNativeCallPermissions(): Promise<NativeRecorderStat
     return await plugin.requestPermissions();
   } catch {
     return null;
+  }
+}
+
+export async function requestOverlayPermission(): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin) return;
+  try {
+    await plugin.requestOverlayPermission();
+  } catch {
+    // Ignore on unsupported devices
+  }
+}
+
+export async function requestBatteryExemption(): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin) return;
+  try {
+    await plugin.requestBatteryExemption();
+  } catch {
+    // Ignore on unsupported devices
   }
 }
 

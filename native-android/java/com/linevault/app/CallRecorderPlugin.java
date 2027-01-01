@@ -4,7 +4,10 @@ import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.util.Base64;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -43,6 +46,17 @@ public class CallRecorderPlugin extends Plugin {
                 || isGranted(Manifest.permission.POST_NOTIFICATIONS);
         perms.put("notifications", notifications);
 
+        boolean overlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || Settings.canDrawOverlays(ctx);
+        perms.put("overlay", overlay);
+
+        boolean batteryUnrestricted = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            batteryUnrestricted = pm == null || pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+        }
+        perms.put("batteryUnrestricted", batteryUnrestricted);
+
         File[] metas = CallRecorderPrefs.getPendingDir(ctx)
                 .listFiles((dir, name) -> name.endsWith(".json"));
         int pendingCount = metas != null ? metas.length : 0;
@@ -52,7 +66,37 @@ public class CallRecorderPlugin extends Plugin {
         ret.put("isRecording", CallRecorderPrefs.isRecording(ctx));
         ret.put("pendingCount", pendingCount);
         ret.put("autoRecordEnabled", CallRecorderPrefs.isAutoRecordEnabled(ctx));
+        ret.put("lastError", CallRecorderPrefs.getLastError(ctx));
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestOverlayPermission(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && getActivity() != null) {
+            Intent intent = new Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getContext().getPackageName())
+            );
+            getActivity().startActivity(intent);
+        }
+        getStatus(call);
+    }
+
+    @PluginMethod
+    public void requestBatteryExemption(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && getActivity() != null) {
+            try {
+                Intent intent = new Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getContext().getPackageName())
+                );
+                getActivity().startActivity(intent);
+            } catch (Exception e) {
+                Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                getActivity().startActivity(fallback);
+            }
+        }
+        getStatus(call);
     }
 
     @PluginMethod
