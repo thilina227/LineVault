@@ -11,8 +11,15 @@ export interface NativeRecorderPermissions {
   batteryUnrestricted: boolean;
 }
 
+export interface ShizukuStatus {
+  installed: boolean;
+  running: boolean;
+  granted: boolean;
+}
+
 export interface NativeRecorderStatus {
   permissions: NativeRecorderPermissions;
+  shizuku?: ShizukuStatus;
   isRecording: boolean;
   pendingCount: number;
   autoRecordEnabled: boolean;
@@ -35,6 +42,7 @@ interface PendingNativeMeta {
 interface CallRecorderNativePlugin {
   getStatus: () => Promise<NativeRecorderStatus>;
   requestPermissions: () => Promise<NativeRecorderStatus>;
+  requestShizukuPermission: () => Promise<NativeRecorderStatus>;
   requestOverlayPermission: () => Promise<NativeRecorderStatus>;
   requestBatteryExemption: () => Promise<NativeRecorderStatus>;
   syncSettings: (settings: {
@@ -87,6 +95,16 @@ export async function requestNativeCallPermissions(): Promise<NativeRecorderStat
     return await plugin.requestPermissions();
   } catch {
     return null;
+  }
+}
+
+export async function requestShizukuPermission(): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin) return;
+  try {
+    await plugin.requestShizukuPermission();
+  } catch {
+    // Ignore on unsupported devices
   }
 }
 

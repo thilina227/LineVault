@@ -62,13 +62,26 @@ public class CallRecorderPlugin extends Plugin {
                 .listFiles((dir, name) -> name.endsWith(".json"));
         int pendingCount = metas != null ? metas.length : 0;
 
+        JSObject shizuku = new JSObject();
+        ShizukuHelper.Status sz = ShizukuHelper.getStatus(ctx);
+        shizuku.put("installed", sz.installed);
+        shizuku.put("running", sz.running);
+        shizuku.put("granted", sz.granted);
+
         JSObject ret = new JSObject();
         ret.put("permissions", perms);
+        ret.put("shizuku", shizuku);
         ret.put("isRecording", CallRecorderPrefs.isRecording(ctx));
         ret.put("pendingCount", pendingCount);
         ret.put("autoRecordEnabled", CallRecorderPrefs.isAutoRecordEnabled(ctx));
         ret.put("lastError", CallRecorderPrefs.getLastError(ctx));
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestShizukuPermission(PluginCall call) {
+        ShizukuHelper.requestPermission();
+        getStatus(call);
     }
 
     @PluginMethod
@@ -162,8 +175,11 @@ public class CallRecorderPlugin extends Plugin {
                     String jsonStr = new String(readAllBytes(metaFile), StandardCharsets.UTF_8);
                     JSONObject obj = new JSONObject(jsonStr);
                     String id = obj.optString("id", "");
-                    File audioFile = new File(pendingDir, id + ".m4a");
-                    if (!id.isEmpty() && audioFile.exists() && audioFile.length() > 512) {
+                    String fileName = obj.optString("fileName", "");
+                    File audioFile = !fileName.isEmpty()
+                            ? new File(pendingDir, fileName)
+                            : findAudioFileForId(pendingDir, id);
+                    if (!id.isEmpty() && audioFile != null && audioFile.exists() && audioFile.length() > 512) {
                         String rawNumber = obj.optString("phoneNumber", "");
                         String rawName = obj.optString("contactName", "");
                         String rawDirection = obj.optString("direction", "incoming");
@@ -189,6 +205,8 @@ public class CallRecorderPlugin extends Plugin {
                             }
                         }
 
+                        String fallbackMime = audioFile.getName().endsWith(".wav") ? "audio/wav" : "audio/mp4";
+
                         JSObject item = new JSObject();
                         item.put("id", id);
                         item.put("phoneNumber", rawNumber);
@@ -197,7 +215,7 @@ public class CallRecorderPlugin extends Plugin {
                         item.put("createdAt", createdAt);
                         item.put("durationSeconds", obj.optDouble("durationSeconds", 0));
                         item.put("sizeBytes", audioFile.length());
-                        item.put("mimeType", obj.optString("mimeType", "audio/mp4"));
+                        item.put("mimeType", obj.optString("mimeType", fallbackMime));
                         item.put("peakAmplitude", obj.optInt("peakAmplitude", -1));
                         item.put("audioSource", obj.optString("audioSource", ""));
                         list.put(item);
@@ -212,6 +230,15 @@ public class CallRecorderPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    private File findAudioFileForId(File pendingDir, String id) {
+        if (id == null || id.isEmpty()) return null;
+        File wav = new File(pendingDir, id + ".wav");
+        if (wav.exists()) return wav;
+        File m4a = new File(pendingDir, id + ".m4a");
+        if (m4a.exists()) return m4a;
+        return null;
+    }
+
     @PluginMethod
     public void readPendingAudio(PluginCall call) {
         String id = call.getString("id", "");
@@ -219,17 +246,18 @@ public class CallRecorderPlugin extends Plugin {
             call.reject("Invalid recording id");
             return;
         }
-        File audioFile = new File(CallRecorderPrefs.getPendingDir(getContext()), id + ".m4a");
-        if (!audioFile.exists()) {
+        File audioFile = findAudioFileForId(CallRecorderPrefs.getPendingDir(getContext()), id);
+        if (audioFile == null || !audioFile.exists()) {
             call.reject("Recording file not found");
             return;
         }
         try {
             byte[] bytes = readAllBytes(audioFile);
             String base64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+            String mimeType = audioFile.getName().endsWith(".wav") ? "audio/wav" : "audio/mp4";
             JSObject ret = new JSObject();
             ret.put("base64", base64);
-            ret.put("mimeType", "audio/mp4");
+            ret.put("mimeType", mimeType);
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("Failed to read audio file: " + e.getMessage());
@@ -244,11 +272,16 @@ public class CallRecorderPlugin extends Plugin {
             return;
         }
         File pendingDir = CallRecorderPrefs.getPendingDir(getContext());
-        File audioFile = new File(pendingDir, id + ".m4a");
+        File wavFile = new File(pendingDir, id + ".wav");
+        File m4aFile = new File(pendingDir, id + ".m4a");
         File metaFile = new File(pendingDir, id + ".json");
-        if (audioFile.exists()) {
+        if (wavFile.exists()) {
             //noinspection ResultOfMethodCallIgnored
-            audioFile.delete();
+            wavFile.delete();
+        }
+        if (m4aFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            m4aFile.delete();
         }
         if (metaFile.exists()) {
             //noinspection ResultOfMethodCallIgnored

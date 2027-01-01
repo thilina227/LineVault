@@ -4,7 +4,9 @@ import path from 'node:path';
 const manifestPath = path.resolve('android/app/src/main/AndroidManifest.xml');
 const gradlePath = path.resolve('android/app/build.gradle');
 const nativeSrcDir = path.resolve('native-android/java/com/linevault/app');
+const nativeAidlDir = path.resolve('native-android/aidl/com/linevault/app');
 const androidJavaDir = path.resolve('android/app/src/main/java/com/linevault/app');
+const androidAidlDir = path.resolve('android/app/src/main/aidl/com/linevault/app');
 const mainActivityPath = path.join(androidJavaDir, 'MainActivity.java');
 
 function ensureManifestPermissionsAndComponents() {
@@ -67,9 +69,25 @@ function ensureManifestPermissionsAndComponents() {
             android:exported="false" />`);
   }
 
+  if (!xml.includes('moe.shizuku.privileged.api')) {
+    const queriesBlock = `    <queries>\n        <package android:name="moe.shizuku.privileged.api" />\n    </queries>\n\n`;
+    xml = xml.replace('<application', `${queriesBlock}    <application`);
+    console.log('Added Shizuku package visibility <queries> to AndroidManifest.xml');
+  }
+
+  if (!xml.includes('rikka.shizuku.ShizukuProvider')) {
+    additions.push(`        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="\${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />`);
+  }
+
   if (additions.length > 0) {
     xml = xml.replace('</application>', `\n${additions.join('\n\n')}\n    </application>`);
-    console.log('Registered native call recording components in AndroidManifest.xml');
+    console.log('Registered native call recording components and ShizukuProvider in AndroidManifest.xml');
   }
 
   fs.writeFileSync(manifestPath, xml, 'utf8');
@@ -86,6 +104,15 @@ function copyNativeJavaSourcesAndRegisterPlugin() {
     fs.copyFileSync(path.join(nativeSrcDir, file), path.join(androidJavaDir, file));
   }
   console.log(`Copied native Java sources: ${files.join(', ')}`);
+
+  if (fs.existsSync(nativeAidlDir)) {
+    fs.mkdirSync(androidAidlDir, { recursive: true });
+    const aidlFiles = fs.readdirSync(nativeAidlDir).filter((name) => name.endsWith('.aidl'));
+    for (const file of aidlFiles) {
+      fs.copyFileSync(path.join(nativeAidlDir, file), path.join(androidAidlDir, file));
+    }
+    console.log(`Copied native AIDL sources: ${aidlFiles.join(', ')}`);
+  }
 
   const mainActivityJava = `package com.linevault.app;
 
@@ -147,6 +174,18 @@ function configureGradleVersionAndSigning() {
   if (Number.isInteger(runNumber) && runNumber > 0) {
     gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${runNumber}`);
     console.log(`Set Android versionCode to ${runNumber}`);
+  }
+
+  if (!gradle.includes('dev.rikka.shizuku:api')) {
+    const shizukuDeps = `    implementation "dev.rikka.shizuku:api:13.1.5"\n    implementation "dev.rikka.shizuku:provider:13.1.5"\n`;
+    gradle = gradle.replace(/dependencies\s*\{/, `dependencies {\n${shizukuDeps}`);
+    console.log('Added Shizuku dependencies to app/build.gradle');
+  }
+
+  if (!gradle.includes('aidl true')) {
+    const aidlBlock = `\n    buildFeatures {\n        aidl true\n    }\n`;
+    gradle = gradle.replace(/android\s*\{/, `android {${aidlBlock}`);
+    console.log('Enabled AIDL build feature in app/build.gradle');
   }
 
   if (process.env.SIGNING_ENABLED === 'true' && !gradle.includes('signingConfigs {')) {

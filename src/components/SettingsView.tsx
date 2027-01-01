@@ -16,6 +16,7 @@ import {
   requestBatteryExemption,
   requestNativeCallPermissions,
   requestOverlayPermission,
+  requestShizukuPermission,
   stopActiveNativeRecording,
 } from '../lib/nativeCallRecorder';
 
@@ -251,6 +252,46 @@ export function SettingsView({
                     >
                       Allow
                     </button>
+                  )}
+                </li>
+
+                {/* Shizuku non-root two-way cellular call capture (Pixel Android 11–15+) */}
+                <li className="flex items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-800 pt-2.5">
+                  <div className="min-w-0">
+                    <div className="text-slate-800 dark:text-slate-200 font-medium">
+                      Shizuku (two-way call audio)
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {nativeStatus.shizuku?.granted
+                        ? 'Records real incoming & outgoing voices on Pixel'
+                        : nativeStatus.shizuku?.running
+                          ? 'Shizuku is running — tap Allow to enable'
+                          : nativeStatus.shizuku?.installed
+                            ? 'Open Shizuku & start via Wireless Debugging'
+                            : 'Install Shizuku app & start via Wireless Debugging'}
+                    </div>
+                  </div>
+                  {nativeStatus.shizuku?.granted ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Ready
+                    </span>
+                  ) : nativeStatus.shizuku?.running ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void requestShizukuPermission();
+                        window.setTimeout(() => void refreshNativeStatus(), 800);
+                      }}
+                      className="min-h-[34px] rounded-lg bg-teal-700 px-3 text-[11px] font-semibold text-white hover:bg-teal-800 shrink-0"
+                    >
+                      Allow
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400 shrink-0">
+                      <CircleAlert className="h-3.5 w-3.5" />
+                      {nativeStatus.shizuku?.installed ? 'Stopped' : 'Not installed'}
+                    </span>
                   )}
                 </li>
               </ul>

@@ -542,7 +542,7 @@ export function RecordingDetail({
               recording.waveformYou.length > 0 &&
               recording.waveformYou.every((v) => v <= 0.07))) && (
             <p className="mt-3 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
-              No voice audio detected in this recording. On unrooted Google Pixel devices (Android 14/15), the OS mutes third-party microphone apps during cellular calls. Try switching to speakerphone, or use the Google Phone app&apos;s built-in call recorder and import the file.
+              No voice audio detected in this recording. On unrooted Google Pixel devices (Android 14/15), enable <strong>Shizuku</strong> in Settings to capture two-way cellular call audio without root.
               {recording.audioSource ? ` (Source: ${recording.audioSource})` : ''}
             </p>
           )}

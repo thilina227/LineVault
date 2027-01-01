@@ -45,7 +45,12 @@ public class CallRecordingService extends Service {
     private static final int FALLBACK_NOTIFICATION_ID = 4402;
 
     private MediaRecorder mediaRecorder;
+    private ShizukuHelper.Session shizukuSession;
+    private volatile boolean shizukuStarting = false;
+    private volatile boolean stopRequested = false;
     private File currentOutputFile;
+    private String currentFileName = "";
+    private String currentMimeType = "audio/mp4";
     private String currentId;
     private long startedAt;
     private String currentDirection = "incoming";
@@ -90,9 +95,10 @@ public class CallRecordingService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_START.equals(action)) {
-            if (mediaRecorder != null) {
+            if (mediaRecorder != null || shizukuSession != null || shizukuStarting) {
                 return START_STICKY;
             }
+            stopRequested = false;
             currentDirection = intent.getStringExtra(EXTRA_DIRECTION);
             if (currentDirection == null || currentDirection.isEmpty()) {
                 currentDirection = "incoming";
@@ -222,13 +228,76 @@ public class CallRecordingService extends Service {
 
         currentId = "native-" + System.currentTimeMillis();
         startedAt = System.currentTimeMillis();
-        currentOutputFile = new File(CallRecorderPrefs.getPendingDir(this), currentId + ".m4a");
+        peakAmplitude = 0;
+        audioSourceUsed = "";
+
+        // Prefer Shizuku privileged two-way cellular call capture when Shizuku is installed/running
+        if (ShizukuHelper.isInstalled(this)) {
+            shizukuStarting = true;
+            currentFileName = currentId + ".wav";
+            currentMimeType = "audio/wav";
+            currentOutputFile = new File(CallRecorderPrefs.getPendingDir(this), currentFileName);
+            CallRecorderPrefs.setActiveRecording(this, currentId, startedAt, currentDirection, currentNumber);
+
+            new Thread(() -> {
+                StringBuilder err = new StringBuilder();
+                ShizukuHelper.Session session = ShizukuHelper.startCaptureSession(
+                        getApplicationContext(),
+                        currentOutputFile,
+                        16000,
+                        err
+                );
+                ampHandler.post(() -> {
+                    shizukuStarting = false;
+                    if (stopRequested) {
+                        if (session != null) {
+                            new Thread(() -> {
+                                peakAmplitude = session.stop();
+                                safeDelete(currentOutputFile);
+                                CallRecorderPrefs.clearActiveRecording(getApplicationContext());
+                            }).start();
+                        } else {
+                            safeDelete(currentOutputFile);
+                            CallRecorderPrefs.clearActiveRecording(getApplicationContext());
+                        }
+                        removeRecordingOverlay();
+                        stopForegroundCompat();
+                        stopSelf();
+                        return;
+                    }
+                    if (session != null) {
+                        shizukuSession = session;
+                        audioSourceUsed = "SHIZUKU:" + (session.sourceUsed != null && !session.sourceUsed.isEmpty()
+                                ? session.sourceUsed
+                                : "VOICE_CALL");
+                        CallRecorderPrefs.clearLastError(this);
+                        Log.i(TAG, "Started Shizuku call recording: " + currentId + " src=" + audioSourceUsed);
+                    } else {
+                        safeDelete(currentOutputFile);
+                        String detail = err.toString().trim();
+                        if (!detail.isEmpty()) {
+                            CallRecorderPrefs.setLastError(this, detail + " (fell back to standard mic).");
+                            Log.w(TAG, "Shizuku capture unavailable: " + detail);
+                        }
+                        startStandardMediaRecorder();
+                    }
+                });
+            }, "LineVaultShizukuStart").start();
+            return;
+        }
+
+        startStandardMediaRecorder();
+    }
+
+    private void startStandardMediaRecorder() {
+        currentFileName = currentId + ".m4a";
+        currentMimeType = "audio/mp4";
+        currentOutputFile = new File(CallRecorderPrefs.getPendingDir(this), currentFileName);
         int bitrate = CallRecorderPrefs.getBitrate(this);
         peakAmplitude = 0;
         audioSourceUsed = "";
 
         // Prefer MIC (open room/speakerphone audio), then VOICE_RECOGNITION, then VOICE_COMMUNICATION.
-        // VOICE_COMMUNICATION is meant for VoIP and is silently zeroed by Android during cellular calls.
         boolean started = false;
         if (tryStartMediaRecorder(MediaRecorder.AudioSource.MIC, bitrate)) {
             audioSourceUsed = "MIC";
@@ -382,7 +451,46 @@ public class CallRecordingService extends Service {
     }
 
     private void stopRecordingAndShutdown() {
+        stopRequested = true;
         ampHandler.removeCallbacks(ampSampler);
+
+        final ShizukuHelper.Session activeShizuku = shizukuSession;
+        shizukuSession = null;
+        if (activeShizuku != null) {
+            final File outFile = currentOutputFile;
+            final String recId = currentId;
+            final String recFileName = currentFileName;
+            final String recMime = currentMimeType;
+            final long recStartedAt = startedAt;
+            final String recDir = currentDirection;
+            final String recNum = currentNumber;
+            final String recSrc = audioSourceUsed;
+            currentOutputFile = null;
+            currentId = null;
+
+            new Thread(() -> {
+                int finalPeak = activeShizuku.stop();
+                boolean saved = outFile != null && outFile.exists() && outFile.length() > 512;
+                if (saved && recId != null) {
+                    writeMetadataFile(recId, outFile, recFileName, recMime, recStartedAt, recDir, recNum, finalPeak, recSrc);
+                } else {
+                    safeDelete(outFile);
+                }
+                CallRecorderPrefs.clearActiveRecording(getApplicationContext());
+                ampHandler.post(() -> {
+                    removeRecordingOverlay();
+                    stopForegroundCompat();
+                    stopSelf();
+                });
+            }, "LineVaultShizukuStop").start();
+            return;
+        }
+
+        if (shizukuStarting) {
+            // Startup thread will clean up when bind finishes
+            return;
+        }
+
         MediaRecorder mr = mediaRecorder;
         mediaRecorder = null;
         boolean savedAudio = false;
@@ -412,7 +520,17 @@ public class CallRecordingService extends Service {
         }
 
         if (savedAudio && currentId != null && currentOutputFile != null) {
-            writeMetadataFile();
+            writeMetadataFile(
+                    currentId,
+                    currentOutputFile,
+                    currentFileName,
+                    currentMimeType,
+                    startedAt,
+                    currentDirection,
+                    currentNumber,
+                    peakAmplitude,
+                    audioSourceUsed
+            );
         } else {
             safeDelete(currentOutputFile);
         }
@@ -425,36 +543,47 @@ public class CallRecordingService extends Service {
         stopSelf();
     }
 
-    private void writeMetadataFile() {
+    private void writeMetadataFile(
+            String recId,
+            File outFile,
+            String recFileName,
+            String recMime,
+            long recStartedAt,
+            String recDirection,
+            String recNumber,
+            int recPeakAmp,
+            String recSource
+    ) {
         try {
             CallerLookup.CallerInfo info = CallerLookup.resolveForCall(
                     this,
-                    startedAt,
-                    currentNumber,
-                    currentDirection
+                    recStartedAt,
+                    recNumber,
+                    recDirection
             );
-            String finalNumber = !info.phoneNumber.isEmpty() ? info.phoneNumber : (currentNumber != null ? currentNumber : "");
+            String finalNumber = !info.phoneNumber.isEmpty() ? info.phoneNumber : (recNumber != null ? recNumber : "");
             String finalName = info.contactName != null ? info.contactName : "";
-            String finalDirection = !info.direction.isEmpty() ? info.direction : (currentDirection != null ? currentDirection : "incoming");
+            String finalDirection = !info.direction.isEmpty() ? info.direction : (recDirection != null ? recDirection : "incoming");
 
-            long durationSec = Math.max(1, (System.currentTimeMillis() - startedAt) / 1000L);
+            long durationSec = Math.max(1, (System.currentTimeMillis() - recStartedAt) / 1000L);
             JSONObject meta = new JSONObject();
-            meta.put("id", currentId);
+            meta.put("id", recId);
+            meta.put("fileName", recFileName);
             meta.put("phoneNumber", finalNumber);
             meta.put("contactName", finalName);
             meta.put("direction", finalDirection);
-            meta.put("createdAt", startedAt);
+            meta.put("createdAt", recStartedAt);
             meta.put("durationSeconds", durationSec);
-            meta.put("sizeBytes", currentOutputFile.length());
-            meta.put("mimeType", "audio/mp4");
-            meta.put("peakAmplitude", peakAmplitude);
-            meta.put("audioSource", audioSourceUsed);
+            meta.put("sizeBytes", outFile.length());
+            meta.put("mimeType", recMime);
+            meta.put("peakAmplitude", recPeakAmp);
+            meta.put("audioSource", recSource);
 
-            File metaFile = new File(CallRecorderPrefs.getPendingDir(this), currentId + ".json");
+            File metaFile = new File(CallRecorderPrefs.getPendingDir(this), recId + ".json");
             try (FileOutputStream fos = new FileOutputStream(metaFile)) {
                 fos.write(meta.toString().getBytes(StandardCharsets.UTF_8));
             }
-            Log.i(TAG, "Saved pending recording metadata: " + metaFile.getName() + " peakAmp=" + peakAmplitude);
+            Log.i(TAG, "Saved pending recording metadata: " + metaFile.getName() + " peakAmp=" + recPeakAmp + " src=" + recSource);
         } catch (Exception e) {
             Log.e(TAG, "Failed to write metadata file", e);
         }
@@ -479,7 +608,7 @@ public class CallRecordingService extends Service {
     public void onDestroy() {
         ampHandler.removeCallbacks(ampSampler);
         removeRecordingOverlay();
-        if (mediaRecorder != null) {
+        if (mediaRecorder != null || shizukuSession != null) {
             stopRecordingAndShutdown();
         }
         super.onDestroy();
