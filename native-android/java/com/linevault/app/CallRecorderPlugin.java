@@ -27,7 +27,7 @@ import java.util.List;
 public class CallRecorderPlugin extends Plugin {
     private static final int PERMISSION_REQUEST_CODE = 8821;
 
-    private boolean hasPermission(String permission) {
+    private boolean isGranted(String permission) {
         return ContextCompat.checkSelfPermission(getContext(), permission)
                 == PackageManager.PERMISSION_GRANTED;
     }
@@ -36,11 +36,11 @@ public class CallRecorderPlugin extends Plugin {
     public void getStatus(PluginCall call) {
         Context ctx = getContext();
         JSObject perms = new JSObject();
-        perms.put("recordAudio", hasPermission(Manifest.permission.RECORD_AUDIO));
-        perms.put("readPhoneState", hasPermission(Manifest.permission.READ_PHONE_STATE));
-        perms.put("readCallLog", hasPermission(Manifest.permission.READ_CALL_LOG));
+        perms.put("recordAudio", isGranted(Manifest.permission.RECORD_AUDIO));
+        perms.put("readPhoneState", isGranted(Manifest.permission.READ_PHONE_STATE));
+        perms.put("readCallLog", isGranted(Manifest.permission.READ_CALL_LOG));
         boolean notifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
-                || hasPermission(Manifest.permission.POST_NOTIFICATIONS);
+                || isGranted(Manifest.permission.POST_NOTIFICATIONS);
         perms.put("notifications", notifications);
 
         File[] metas = CallRecorderPrefs.getPendingDir(ctx)
@@ -64,10 +64,10 @@ public class CallRecorderPlugin extends Plugin {
                 Manifest.permission.READ_CALL_LOG
         };
         for (String p : base) {
-            if (!hasPermission(p)) needed.add(p);
+            if (!isGranted(p)) needed.add(p);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && !hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+                && !isGranted(Manifest.permission.POST_NOTIFICATIONS)) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS);
         }
 
