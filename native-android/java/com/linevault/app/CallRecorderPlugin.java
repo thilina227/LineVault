@@ -1,0 +1,209 @@
+package com.linevault.app;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.util.Base64;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+@CapacitorPlugin(name = "CallRecorder")
+public class CallRecorderPlugin extends Plugin {
+    private static final int PERMISSION_REQUEST_CODE = 8821;
+
+    private boolean hasPermission(String permission) {
+        return ContextCompat.checkSelfPermission(getContext(), permission)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @PluginMethod
+    public void getStatus(PluginCall call) {
+        Context ctx = getContext();
+        JSObject perms = new JSObject();
+        perms.put("recordAudio", hasPermission(Manifest.permission.RECORD_AUDIO));
+        perms.put("readPhoneState", hasPermission(Manifest.permission.READ_PHONE_STATE));
+        perms.put("readCallLog", hasPermission(Manifest.permission.READ_CALL_LOG));
+        boolean notifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || hasPermission(Manifest.permission.POST_NOTIFICATIONS);
+        perms.put("notifications", notifications);
+
+        File[] metas = CallRecorderPrefs.getPendingDir(ctx)
+                .listFiles((dir, name) -> name.endsWith(".json"));
+        int pendingCount = metas != null ? metas.length : 0;
+
+        JSObject ret = new JSObject();
+        ret.put("permissions", perms);
+        ret.put("isRecording", CallRecorderPrefs.isRecording(ctx));
+        ret.put("pendingCount", pendingCount);
+        ret.put("autoRecordEnabled", CallRecorderPrefs.isAutoRecordEnabled(ctx));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void requestPermissions(PluginCall call) {
+        List<String> needed = new ArrayList<>();
+        String[] base = new String[]{
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.READ_CALL_LOG
+        };
+        for (String p : base) {
+            if (!hasPermission(p)) needed.add(p);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && !hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+
+        if (!needed.isEmpty() && getActivity() != null) {
+            ActivityCompat.requestPermissions(
+                    getActivity(),
+                    needed.toArray(new String[0]),
+                    PERMISSION_REQUEST_CODE
+            );
+        }
+
+        getStatus(call);
+    }
+
+    @PluginMethod
+    public void syncSettings(PluginCall call) {
+        boolean enabled = call.getBoolean("autoRecordEnabled", true);
+        String scope = call.getString("autoRecordScope", "all");
+        String quality = call.getString("audioQuality", "high");
+        JSArray contactsArr = call.getArray("selectedContacts", new JSArray());
+        StringBuilder sb = new StringBuilder();
+        if (contactsArr != null) {
+            for (int i = 0; i < contactsArr.length(); i++) {
+                String item = contactsArr.optString(i, "").trim();
+                if (!item.isEmpty()) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(item);
+                }
+            }
+        }
+        CallRecorderPrefs.saveSettings(getContext(), enabled, scope, sb.toString(), quality);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getPendingRecordings(PluginCall call) {
+        JSArray list = new JSArray();
+        File pendingDir = CallRecorderPrefs.getPendingDir(getContext());
+        File[] metas = pendingDir.listFiles((dir, name) -> name.endsWith(".json"));
+        if (metas != null) {
+            Arrays.sort(metas, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            for (File metaFile : metas) {
+                try {
+                    String jsonStr = new String(readAllBytes(metaFile), StandardCharsets.UTF_8);
+                    JSONObject obj = new JSONObject(jsonStr);
+                    String id = obj.optString("id", "");
+                    File audioFile = new File(pendingDir, id + ".m4a");
+                    if (!id.isEmpty() && audioFile.exists() && audioFile.length() > 512) {
+                        JSObject item = new JSObject();
+                        item.put("id", id);
+                        item.put("phoneNumber", obj.optString("phoneNumber", ""));
+                        item.put("direction", obj.optString("direction", "incoming"));
+                        item.put("createdAt", obj.optLong("createdAt", metaFile.lastModified()));
+                        item.put("durationSeconds", obj.optDouble("durationSeconds", 0));
+                        item.put("sizeBytes", audioFile.length());
+                        item.put("mimeType", obj.optString("mimeType", "audio/mp4"));
+                        list.put(item);
+                    }
+                } catch (Exception ignored) {
+                    // Skip malformed entries
+                }
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("recordings", list);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void readPendingAudio(PluginCall call) {
+        String id = call.getString("id", "");
+        if (id == null || id.isEmpty() || id.contains("/") || id.contains("..")) {
+            call.reject("Invalid recording id");
+            return;
+        }
+        File audioFile = new File(CallRecorderPrefs.getPendingDir(getContext()), id + ".m4a");
+        if (!audioFile.exists()) {
+            call.reject("Recording file not found");
+            return;
+        }
+        try {
+            byte[] bytes = readAllBytes(audioFile);
+            String base64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+            JSObject ret = new JSObject();
+            ret.put("base64", base64);
+            ret.put("mimeType", "audio/mp4");
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Failed to read audio file: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void deletePendingRecording(PluginCall call) {
+        String id = call.getString("id", "");
+        if (id == null || id.isEmpty() || id.contains("/") || id.contains("..")) {
+            call.reject("Invalid recording id");
+            return;
+        }
+        File pendingDir = CallRecorderPrefs.getPendingDir(getContext());
+        File audioFile = new File(pendingDir, id + ".m4a");
+        File metaFile = new File(pendingDir, id + ".json");
+        if (audioFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            audioFile.delete();
+        }
+        if (metaFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            metaFile.delete();
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void stopActiveRecording(PluginCall call) {
+        Intent stopIntent = new Intent(getContext(), CallRecordingService.class);
+        stopIntent.setAction(CallRecordingService.ACTION_STOP);
+        getContext().startService(stopIntent);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    private byte[] readAllBytes(File file) throws Exception {
+        try (FileInputStream fis = new FileInputStream(file);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        }
+    }
+}

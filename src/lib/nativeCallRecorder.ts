@@ -1,0 +1,171 @@
+import { AppSettings, CallDirection, CallRecording } from '../types';
+import { extractAudioMetadata } from './audioUtils';
+
+export interface NativeRecorderPermissions {
+  recordAudio: boolean;
+  readPhoneState: boolean;
+  readCallLog: boolean;
+  notifications: boolean;
+}
+
+export interface NativeRecorderStatus {
+  permissions: NativeRecorderPermissions;
+  isRecording: boolean;
+  pendingCount: number;
+  autoRecordEnabled: boolean;
+}
+
+interface PendingNativeMeta {
+  id: string;
+  phoneNumber: string;
+  direction: string;
+  createdAt: number;
+  durationSeconds: number;
+  sizeBytes: number;
+  mimeType: string;
+}
+
+interface CallRecorderNativePlugin {
+  getStatus: () => Promise<NativeRecorderStatus>;
+  requestPermissions: () => Promise<NativeRecorderStatus>;
+  syncSettings: (settings: {
+    autoRecordEnabled: boolean;
+    autoRecordScope: string;
+    selectedContacts: string[];
+    audioQuality: string;
+  }) => Promise<{ ok: boolean }>;
+  getPendingRecordings: () => Promise<{ recordings: PendingNativeMeta[] }>;
+  readPendingAudio: (opts: { id: string }) => Promise<{ base64: string; mimeType: string }>;
+  deletePendingRecording: (opts: { id: string }) => Promise<{ ok: boolean }>;
+  stopActiveRecording: () => Promise<{ ok: boolean }>;
+}
+
+interface CapacitorWindow extends Window {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      CallRecorder?: CallRecorderNativePlugin;
+    };
+  };
+}
+
+function getPlugin(): CallRecorderNativePlugin | null {
+  const cap = (window as CapacitorWindow).Capacitor;
+  if (!cap?.isNativePlatform?.() || !cap.Plugins?.CallRecorder) {
+    return null;
+  }
+  return cap.Plugins.CallRecorder;
+}
+
+export function isNativeCallRecorderAvailable(): boolean {
+  return getPlugin() !== null;
+}
+
+export async function getNativeRecorderStatus(): Promise<NativeRecorderStatus | null> {
+  const plugin = getPlugin();
+  if (!plugin) return null;
+  try {
+    return await plugin.getStatus();
+  } catch {
+    return null;
+  }
+}
+
+export async function requestNativeCallPermissions(): Promise<NativeRecorderStatus | null> {
+  const plugin = getPlugin();
+  if (!plugin) return null;
+  try {
+    return await plugin.requestPermissions();
+  } catch {
+    return null;
+  }
+}
+
+export async function syncNativeRecorderSettings(settings: AppSettings): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin) return;
+  try {
+    await plugin.syncSettings({
+      autoRecordEnabled: settings.autoRecordEnabled,
+      autoRecordScope: settings.autoRecordScope,
+      selectedContacts: settings.selectedContacts,
+      audioQuality: settings.audioQuality,
+    });
+  } catch {
+    // Non-fatal on unsupported platforms
+  }
+}
+
+export async function stopActiveNativeRecording(): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin) return;
+  try {
+    await plugin.stopActiveRecording();
+  } catch {
+    // Ignore
+  }
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+export async function importPendingNativeRecordings(
+  saveFn: (recording: CallRecording, blob: Blob) => Promise<void>
+): Promise<number> {
+  const plugin = getPlugin();
+  if (!plugin) return 0;
+
+  let imported = 0;
+  try {
+    const { recordings } = await plugin.getPendingRecordings();
+    if (!recordings || recordings.length === 0) return 0;
+
+    for (const meta of recordings) {
+      try {
+        const audio = await plugin.readPendingAudio({ id: meta.id });
+        const blob = base64ToBlob(audio.base64, audio.mimeType || meta.mimeType || 'audio/mp4');
+        const extracted = await extractAudioMetadata(blob, 72);
+
+        const direction: CallDirection =
+          meta.direction === 'outgoing' ? 'outgoing' : 'incoming';
+
+        const recording: CallRecording = {
+          id: meta.id,
+          contactName: meta.phoneNumber?.trim() || 'Unknown Caller',
+          phoneNumber: meta.phoneNumber?.trim() || '',
+          direction,
+          createdAt: meta.createdAt || Date.now(),
+          durationSeconds:
+            extracted.durationSeconds > 0.2 ? extracted.durationSeconds : meta.durationSeconds,
+          mimeType: blob.type || 'audio/mp4',
+          sizeBytes: blob.size || meta.sizeBytes,
+          channels: extracted.channels,
+          waveformYou: extracted.waveformYou,
+          waveformCaller: extracted.waveformCaller,
+          tagIds: [],
+          notes: '',
+          bookmarks: [],
+          keepForever: false,
+          autoRecorded: true,
+          captureSource: 'mic',
+        };
+
+        await saveFn(recording, blob);
+        await plugin.deletePendingRecording({ id: meta.id });
+        imported++;
+      } catch {
+        // Leave item pending so it retries on next foreground
+      }
+    }
+  } catch {
+    return imported;
+  }
+
+  return imported;
+}

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Moon, Plus, Sun, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CheckCircle2, CircleAlert, Moon, Plus, RefreshCw, Square, Sun, X } from 'lucide-react';
 import {
   AppSettings,
   AudioQuality,
@@ -9,6 +9,13 @@ import {
   RetentionDays,
 } from '../types';
 import { getRetentionInfo } from '../lib/audioUtils';
+import {
+  getNativeRecorderStatus,
+  isNativeCallRecorderAvailable,
+  NativeRecorderStatus,
+  requestNativeCallPermissions,
+  stopActiveNativeRecording,
+} from '../lib/nativeCallRecorder';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -38,6 +45,28 @@ export function SettingsView({
   onRequestCleanExpired,
 }: SettingsViewProps) {
   const [newContact, setNewContact] = useState('');
+  const [nativeAvailable] = useState(() => isNativeCallRecorderAvailable());
+  const [nativeStatus, setNativeStatus] = useState<NativeRecorderStatus | null>(null);
+
+  const refreshNativeStatus = async () => {
+    const status = await getNativeRecorderStatus();
+    if (status) setNativeStatus(status);
+  };
+
+  useEffect(() => {
+    if (!nativeAvailable) return;
+    void refreshNativeStatus();
+    const onFocus = () => void refreshNativeStatus();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshNativeStatus();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [nativeAvailable]);
 
   const keptCount = recordings.filter((r) => r.keepForever).length;
   const expiredCount = recordings.filter((r) => getRetentionInfo(r, settings.retentionDays).isExpired).length;
@@ -59,6 +88,24 @@ export function SettingsView({
     setNewContact('');
   };
 
+  const handleGrantPermissions = async () => {
+    await requestNativeCallPermissions();
+    window.setTimeout(() => {
+      void refreshNativeStatus();
+    }, 600);
+  };
+
+  const handleStopActive = async () => {
+    await stopActiveNativeRecording();
+    window.setTimeout(() => {
+      void refreshNativeStatus();
+    }, 300);
+  };
+
+  const allRequiredGranted = Boolean(
+    nativeStatus?.permissions.recordAudio && nativeStatus?.permissions.readPhoneState
+  );
+
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 lg:py-8 space-y-6 pb-20">
       <div>
@@ -78,7 +125,7 @@ export function SettingsView({
               Auto-record when call connects
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Automatically starts capturing audio as soon as a matching call is answered.
+              Uses the native Android call listener and microphone foreground service (best clarity on speakerphone).
             </p>
           </div>
           <button
@@ -99,6 +146,86 @@ export function SettingsView({
             />
           </button>
         </div>
+
+        {/* Native Android permissions status */}
+        {nativeAvailable ? (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Android call-recording permissions
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshNativeStatus()}
+                aria-label="Refresh permissions status"
+                className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Refresh
+              </button>
+            </div>
+
+            {nativeStatus && (
+              <ul className="space-y-2 text-xs">
+                {[
+                  { label: 'Microphone (required)', ok: nativeStatus.permissions.recordAudio },
+                  { label: 'Phone state (required)', ok: nativeStatus.permissions.readPhoneState },
+                  { label: 'Call log (caller number)', ok: nativeStatus.permissions.readCallLog },
+                  { label: 'Notifications (active call bar)', ok: nativeStatus.permissions.notifications },
+                ].map((item) => (
+                  <li key={item.label} className="flex items-center justify-between gap-2">
+                    <span className="text-slate-700 dark:text-slate-300">{item.label}</span>
+                    <span
+                      className={`inline-flex items-center gap-1 font-semibold ${
+                        item.ok
+                          ? 'text-teal-700 dark:text-teal-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {item.ok ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Granted
+                        </>
+                      ) : (
+                        <>
+                          <CircleAlert className="h-3.5 w-3.5" />
+                          Needed
+                        </>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              {!allRequiredGranted && (
+                <button
+                  type="button"
+                  onClick={() => void handleGrantPermissions()}
+                  className="min-h-[42px] flex-1 rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800 transition-colors"
+                >
+                  Grant permissions
+                </button>
+              )}
+              {nativeStatus?.isRecording && (
+                <button
+                  type="button"
+                  onClick={() => void handleStopActive()}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-red-600 px-4 text-xs font-semibold text-white hover:bg-red-700 transition-colors"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  Stop active recording
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 px-3.5 py-2.5 text-xs text-slate-600 dark:text-slate-400">
+            Background auto-record activates inside the installed Android APK. In a web browser, use the Record tab or Test auto-record simulator.
+          </div>
+        )}
 
         <div className={settings.autoRecordEnabled ? 'space-y-4' : 'opacity-50 pointer-events-none space-y-4'}>
           <div>
@@ -181,7 +308,7 @@ export function SettingsView({
                 Dual-channel stereo recording
               </div>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Keep your voice on the left channel and the caller on the right channel when available.
+                Keep your voice on the left channel and the caller on the right channel during in-app/desktop capture.
               </p>
             </div>
             <button
@@ -351,7 +478,7 @@ export function SettingsView({
           Using LineVault on Android
         </h2>
         <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-          Open this app in Chrome on Android and tap Add to Home screen, or install the APK from GitHub Releases. Because Android 10 and newer block standard apps from tapping directly into cellular carrier call audio streams, live capture uses microphone audio (plus shared call/tab audio on supported desktop browsers). You can also import recordings saved by your phone dialer and use Share audio to send files straight to WhatsApp or Google Drive.
+          Grant Microphone, Phone state, Call log, and Notifications permissions above to let LineVault automatically start recording when calls connect. Because Android 10+ restricts direct cellular line audio capture for third-party apps, the native service records via your microphone—turn on speakerphone for clearest capture of both voices. On some Android 14+ devices that block background microphone start, LineVault shows a tap-to-record notification during the call.
         </p>
       </section>
     </div>

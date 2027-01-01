@@ -3,29 +3,91 @@ import path from 'node:path';
 
 const manifestPath = path.resolve('android/app/src/main/AndroidManifest.xml');
 const gradlePath = path.resolve('android/app/build.gradle');
+const nativeSrcDir = path.resolve('native-android/java/com/linevault/app');
+const androidJavaDir = path.resolve('android/app/src/main/java/com/linevault/app');
+const mainActivityPath = path.join(androidJavaDir, 'MainActivity.java');
 
-function ensureManifestPermissions() {
+function ensureManifestPermissionsAndComponents() {
   if (!fs.existsSync(manifestPath)) {
     throw new Error(`AndroidManifest.xml not found at ${manifestPath}`);
   }
   let xml = fs.readFileSync(manifestPath, 'utf8');
+
   const permissions = [
     'android.permission.RECORD_AUDIO',
     'android.permission.MODIFY_AUDIO_SETTINGS',
     'android.permission.READ_MEDIA_AUDIO',
+    'android.permission.READ_PHONE_STATE',
+    'android.permission.READ_CALL_LOG',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_MICROPHONE',
+    'android.permission.POST_NOTIFICATIONS',
   ];
 
-  const missing = permissions.filter((perm) => !xml.includes(perm));
-  if (missing.length > 0) {
-    const block = missing
+  const missingPerms = permissions.filter((perm) => !xml.includes(perm));
+  if (missingPerms.length > 0) {
+    const block = missingPerms
       .map((perm) => `    <uses-permission android:name="${perm}" />`)
       .join('\n');
     xml = xml.replace('<application', `${block}\n\n    <application`);
-    fs.writeFileSync(manifestPath, xml, 'utf8');
-    console.log(`Added Android permissions: ${missing.join(', ')}`);
-  } else {
-    console.log('Android audio permissions already present.');
+    console.log(`Added Android permissions: ${missingPerms.join(', ')}`);
   }
+
+  const additions = [];
+  if (!xml.includes('CallRecordingService')) {
+    additions.push(`        <service
+            android:name=".CallRecordingService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />`);
+  }
+
+  if (!xml.includes('CallStateReceiver')) {
+    additions.push(`        <receiver
+            android:name=".CallStateReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PHONE_STATE" />
+            </intent-filter>
+        </receiver>`);
+  }
+
+  if (additions.length > 0) {
+    xml = xml.replace('</application>', `\n${additions.join('\n\n')}\n    </application>`);
+    console.log('Registered CallRecordingService and CallStateReceiver in AndroidManifest.xml');
+  }
+
+  fs.writeFileSync(manifestPath, xml, 'utf8');
+}
+
+function copyNativeJavaSourcesAndRegisterPlugin() {
+  if (!fs.existsSync(nativeSrcDir)) {
+    throw new Error(`Native Android source directory not found at ${nativeSrcDir}`);
+  }
+  fs.mkdirSync(androidJavaDir, { recursive: true });
+
+  const files = fs.readdirSync(nativeSrcDir).filter((name) => name.endsWith('.java'));
+  for (const file of files) {
+    fs.copyFileSync(path.join(nativeSrcDir, file), path.join(androidJavaDir, file));
+  }
+  console.log(`Copied native Java sources: ${files.join(', ')}`);
+
+  const mainActivityJava = `package com.linevault.app;
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(CallRecorderPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+}
+`;
+  fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
+  console.log('Registered CallRecorderPlugin in MainActivity.java');
 }
 
 function configureGradleVersionAndSigning() {
@@ -72,5 +134,6 @@ function configureGradleVersionAndSigning() {
   fs.writeFileSync(gradlePath, gradle, 'utf8');
 }
 
-ensureManifestPermissions();
+ensureManifestPermissionsAndComponents();
+copyNativeJavaSourcesAndRegisterPlugin();
 configureGradleVersionAndSigning();

@@ -40,6 +40,10 @@ import {
   formatDuration,
   getRetentionInfo,
 } from './lib/audioUtils';
+import {
+  importPendingNativeRecordings,
+  syncNativeRecorderSettings,
+} from './lib/nativeCallRecorder';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { RecordView } from './components/RecordView';
 import { RecordingDetail } from './components/RecordingDetail';
@@ -78,11 +82,36 @@ export default function App() {
 
   const quickImportRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const importingNativeRef = useRef(false);
 
   const showToast = (message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3600);
+  };
+
+  const checkPendingNativeCalls = async () => {
+    if (importingNativeRef.current) return;
+    importingNativeRef.current = true;
+    try {
+      const count = await importPendingNativeRecordings(async (recording, blob) => {
+        await saveRecording(recording, blob);
+        setRecordings((prev) => {
+          if (prev.some((r) => r.id === recording.id)) return prev;
+          return [recording, ...prev];
+        });
+        setSelectedId((prev) => prev ?? recording.id);
+      });
+      if (count > 0) {
+        showToast(
+          count === 1
+            ? 'Imported 1 recorded call.'
+            : `Imported ${count} recorded calls.`
+        );
+      }
+    } finally {
+      importingNativeRef.current = false;
+    }
   };
 
   // Load IndexedDB state on startup
@@ -102,6 +131,8 @@ export default function App() {
         if (loadedRecs.length > 0) {
           setSelectedId(loadedRecs[0].id);
         }
+        await syncNativeRecorderSettings(loadedSettings);
+        await checkPendingNativeCalls();
       } catch {
         showToast('Local storage could not be initialized.');
       } finally {
@@ -111,6 +142,21 @@ export default function App() {
 
     return () => {
       mounted = false;
+    };
+  }, []);
+
+  // Re-check for newly captured native call recordings whenever the user returns to the app
+  useEffect(() => {
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        void checkPendingNativeCalls();
+      }
+    };
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleResume);
+    return () => {
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleResume);
     };
   }, []);
 
@@ -151,6 +197,7 @@ export default function App() {
   const handleUpdateSettings = (next: AppSettings) => {
     setSettings(next);
     void saveSettings(next);
+    void syncNativeRecorderSettings(next);
   };
 
   const handleSaveRecording = async (recording: CallRecording, blob: Blob) => {
